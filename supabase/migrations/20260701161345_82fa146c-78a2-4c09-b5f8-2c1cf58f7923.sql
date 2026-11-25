@@ -1,0 +1,2 @@
+ALTER TABLE public.email_notification_configs DROP CONSTRAINT email_notification_configs_recipients_check;
+ALTER TABLE public.email_notification_configs ADD CONSTRAINT email_notification_configs_recipients_check CHECK (recipients = ANY (ARRAY['uxsc_members'::text, 'project_team'::text, 'all'::text, 'select_manually'::text]));

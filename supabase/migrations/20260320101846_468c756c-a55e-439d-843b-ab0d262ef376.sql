@@ -1,0 +1,1 @@
+ALTER TABLE public.profiles ADD COLUMN onboarding_pc text NULL;

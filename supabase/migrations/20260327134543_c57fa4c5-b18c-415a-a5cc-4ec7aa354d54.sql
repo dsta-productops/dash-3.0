@@ -1,0 +1,1 @@
+ALTER TABLE public.help_articles ADD COLUMN parent_id uuid REFERENCES public.help_articles(id) ON DELETE SET NULL DEFAULT NULL;

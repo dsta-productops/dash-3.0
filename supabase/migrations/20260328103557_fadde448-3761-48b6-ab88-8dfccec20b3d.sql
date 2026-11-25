@@ -1,0 +1,1 @@
+ALTER TABLE public.help_articles ADD COLUMN description text DEFAULT NULL;

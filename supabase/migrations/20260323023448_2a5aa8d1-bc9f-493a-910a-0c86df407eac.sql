@@ -1,0 +1,1 @@
+INSERT INTO public.allowed_email_domains (domain, description) VALUES ('gmail.com', 'Gmail - for DSTA user and regular user roles');

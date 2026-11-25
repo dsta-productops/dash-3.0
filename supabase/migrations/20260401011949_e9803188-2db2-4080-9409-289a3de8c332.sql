@@ -1,0 +1,1 @@
+TRUNCATE TABLE public.user_activity_logs;

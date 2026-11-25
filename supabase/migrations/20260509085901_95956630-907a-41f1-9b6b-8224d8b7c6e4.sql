@@ -1,0 +1,1 @@
+ALTER TABLE public.vendor_ux_team ENABLE ROW LEVEL SECURITY;

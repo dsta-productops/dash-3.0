@@ -1,0 +1,1 @@
+DELETE FROM project_team_members WHERE id = '9d3ff5ba-3a1d-42a5-b678-4faa4c6a79be';

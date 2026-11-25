@@ -1,0 +1,1 @@
+INSERT INTO storage.buckets (id, name, public) VALUES ('feedback-screenshots', 'feedback-screenshots', true) ON CONFLICT (id) DO NOTHING;

@@ -1,0 +1,1 @@
+ALTER TABLE public.help_articles ADD COLUMN line_spacing text NOT NULL DEFAULT 'normal';

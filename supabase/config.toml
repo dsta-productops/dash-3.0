@@ -1,0 +1,55 @@
+project_id = "oewmlnihqntebpmbjazs"
+
+[functions.ai-chat]
+verify_jwt = false
+
+[functions.ai-chat-enhanced]
+verify_jwt = false
+
+[functions.ai-analyze-project]
+verify_jwt = false
+
+[functions.ai-generate-insights]
+verify_jwt = false
+
+[functions.ai-generate-insights-enhanced]
+verify_jwt = false
+
+[functions.send-pulse-reminder]
+verify_jwt = false
+
+[functions.send-pulse-update]
+verify_jwt = false
+
+[functions.auto-flag-testing]
+verify_jwt = false
+
+[functions.send-verification-otp]
+verify_jwt = false
+
+[functions.verify-otp]
+verify_jwt = false
+
+[functions.send-password-reset]
+verify_jwt = false
+
+[functions.send-signup-confirmation]
+verify_jwt = false
+
+[functions.auto-system-notifications]
+verify_jwt = false
+
+[functions.delete-team-member]
+verify_jwt = false
+
+[functions.ai-project-insights]
+verify_jwt = false
+
+[functions.cleanup-empty-surveys]
+verify_jwt = false
+
+[functions.send-weekly-slack-update]
+verify_jwt = false
+
+[functions.send-pulse-slack-format-email]
+verify_jwt = false

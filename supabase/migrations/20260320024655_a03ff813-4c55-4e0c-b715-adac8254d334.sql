@@ -1,0 +1,1 @@
+ALTER TABLE public.announcements ADD COLUMN category text NOT NULL DEFAULT 'notifications';

@@ -1,0 +1,1 @@
+UPDATE surveys SET additional_questions = '[]'::jsonb WHERE id = '50ca72bb-4ce9-4efd-9762-11dac41fbfae';

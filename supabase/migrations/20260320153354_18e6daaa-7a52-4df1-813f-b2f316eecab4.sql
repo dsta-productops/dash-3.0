@@ -1,0 +1,1 @@
+ALTER TABLE public.nominal_roll ADD COLUMN staff_type text NOT NULL DEFAULT 'dsta';
