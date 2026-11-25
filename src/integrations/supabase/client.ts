@@ -3,8 +3,13 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 
-const SUPABASE_URL = "https://oewmlnihqntebpmbjazs.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ld21sbmlocW50ZWJwbWJqYXpzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDM1NjIyNzksImV4cCI6MjA1OTEzODI3OX0.AyZZ61QwWlUoaqhDOq7iFPt5XP7nkVpDAd6c4JA3SxI";
+// Read from env (.env.local for dev, host env vars for prod). Deliberately no hard-coded fallback,
+// so a missing config fails loudly instead of silently talking to the wrong (e.g. production) project.
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
+const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
+  throw new Error('Missing VITE_SUPABASE_URL or VITE_SUPABASE_PUBLISHABLE_KEY. Check .env.local and restart the dev server.');
+}
 
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";
