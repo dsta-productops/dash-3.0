@@ -6,12 +6,14 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { HeatmapView } from "@/components/Heatmaps/HeatmapView";
+import { hmApi } from "@/heatmap/api";
 
 type HmProject = { key: string; name: string; project_id: string | null; allowed_origins: string[] | null; created_at: string };
 
@@ -79,7 +81,7 @@ const Heatmaps: React.FC = () => {
               ? <Badge variant="secondary" className="gap-1"><ShieldCheck className="h-3 w-3" />{project.allowed_origins.length} allowed site{project.allowed_origins.length === 1 ? "" : "s"}</Badge>
               : <Badge variant="outline" className="gap-1 border-amber-500 text-amber-700"><ShieldAlert className="h-3 w-3" />Open: any site can send data</Badge>)}
           </div>
-          {project && <ConnectionCard project={project} />}
+          {project && <HeatmapView key={project.key} projectKey={project.key} />}
         </>
       )}
 
@@ -89,41 +91,24 @@ const Heatmaps: React.FC = () => {
   );
 };
 
-/** Event count + last event for the selected project; refreshes while the page is open. */
-function useConnection(projectKey: string) {
+/** Event count + last event for the project (via hm_status); refreshes while the dialog is open. */
+function useConnection(projectKey: string, active = true) {
   const [state, setState] = useState<{ count: number; last: string | null } | null>(null);
   useEffect(() => {
+    if (!active) return;
     let alive = true;
     const tick = async () => {
-      const [{ count }, { data }] = await Promise.all([
-        supabase.from("hm_events").select("id", { count: "exact", head: true }).eq("project_key", projectKey),
-        supabase.from("hm_events").select("ts").eq("project_key", projectKey).order("ts", { ascending: false }).limit(1),
-      ]);
-      if (alive) setState({ count: count ?? 0, last: data?.[0]?.ts ?? null });
+      try {
+        const st = await hmApi.status(projectKey);
+        if (alive) setState({ count: st.events, last: st.lastEventAt });
+      } catch { /* leave the last known state */ }
     };
     setState(null);
     tick();
     const id = setInterval(tick, 5000);
     return () => { alive = false; clearInterval(id); };
-  }, [projectKey]);
+  }, [projectKey, active]);
   return state;
-}
-
-function ConnectionCard({ project }: { project: HmProject }) {
-  const conn = useConnection(project.key);
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Data collection</CardTitle>
-        <CardDescription>Heatmap views for this project arrive in the next step.</CardDescription>
-      </CardHeader>
-      <CardContent className="text-sm">
-        {!conn ? <Loader2 className="h-4 w-4 animate-spin" /> : conn.count === 0
-          ? <span className="text-muted-foreground">Waiting for the first visit…</span>
-          : <span><Badge className="mr-2">Connected</Badge>{conn.count.toLocaleString()} events recorded, latest {new Date(conn.last!).toLocaleString()}.</span>}
-      </CardContent>
-    </Card>
-  );
 }
 
 function CreateProjectDialog({ open, onOpenChange, onCreated }) {
@@ -181,7 +166,7 @@ function CreateProjectDialog({ open, onOpenChange, onCreated }) {
 }
 
 function TrackingCodeDialog({ project, open, onOpenChange, onSaved }) {
-  const conn = useConnection(project.key);
+  const conn = useConnection(project.key, open);
   const [sites, setSites] = useState((project.allowed_origins ?? []).join("\n"));
   const [busy, setBusy] = useState(false);
   const snippet = snippetFor(project.key);

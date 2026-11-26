@@ -74,6 +74,25 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
     if (queue.length >= 50) flush();
   };
 
+  // Elements pinned to the window (position:fixed, or position:sticky while stuck) don't move with the page.
+  // A click on one is recorded at its window position: its page position (window + scroll) would sit far below
+  // where the element visibly is whenever the visitor has scrolled, e.g. a sticky navbar clicked mid-page.
+  const isPinned = (el: Element | null) => {
+    for (let cur = el; cur && cur !== document.documentElement; cur = cur.parentElement) {
+      const cs = getComputedStyle(cur);
+      if (cs.position === "fixed") return true;
+      if (cs.position === "sticky") {
+        const r = cur.getBoundingClientRect(), top = parseFloat(cs.top), bottom = parseFloat(cs.bottom);
+        if (!isNaN(top) && Math.abs(r.top - top) < 1.5) return true; // stuck to the top edge
+        if (!isNaN(bottom) && Math.abs(innerHeight - r.bottom - bottom) < 1.5) return true; // stuck to the bottom edge
+      }
+    }
+    return false;
+  };
+  /** Where to record a mouse event: page coordinates, or window coordinates if it happened on a pinned element. */
+  const posOf = (e: MouseEvent, el: Element | null): [number, number] =>
+    isPinned(el) ? [Math.round(e.clientX), Math.round(e.clientY)] : [Math.round(e.pageX), Math.round(e.pageY)];
+
   // Rage clicks: 3 clicks within 1s and 40px of each other. Flag the third click of a burst, once.
   const recent: { t: number; x: number; y: number }[] = [];
   const isRage = (x: number, y: number) => {
@@ -92,12 +111,13 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
     const isField = !!el?.closest("input,textarea,select,[contenteditable]");
     // Names come only from the page owner's data-hm-label attribute, never from the page text.
     const lb = el?.closest("[data-hm-label]")?.getAttribute("data-hm-label")?.replace(/[\w.+-]+@[\w-]+\.[\w.-]+|\d{6,}/g, "•••").trim().slice(0, 60);
+    const [x, y] = posOf(e, el);
     push({
-      t: "click", x: Math.round(e.pageX), y: Math.round(e.pageY), ts: Date.now() - start,
+      t: "click", x, y, ts: Date.now() - start,
       sel: el && !isField ? selectorOf(el) : undefined,
       lb: lb || undefined,
       ia: el?.closest(INTERACTIVE) ? 1 : 0,
-      rg: isRage(e.pageX, e.pageY) ? 1 : 0,
+      rg: isRage(x, y) ? 1 : 0,
     });
   }, true);
 
@@ -107,7 +127,8 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
     const now = Date.now();
     if (now - lastMove < 150) return; // throttle ~7/s
     lastMove = now;
-    push({ t: "move", x: Math.round(e.pageX), y: Math.round(e.pageY), ts: now - start });
+    const [x, y] = posOf(e, e.target instanceof Element ? e.target : null);
+    push({ t: "move", x, y, ts: now - start });
   }, { passive: true });
 
   let maxDepth = 0;
