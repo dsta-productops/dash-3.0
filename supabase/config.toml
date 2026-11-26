@@ -56,3 +56,6 @@ verify_jwt = false
 
 [functions.hm-collect]
 verify_jwt = false
+
+[functions.hm-snapshot]
+verify_jwt = false

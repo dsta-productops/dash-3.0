@@ -11,11 +11,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { HeatmapView } from "@/components/Heatmaps/HeatmapView";
 import { hmApi } from "@/heatmap/api";
 
-type HmProject = { key: string; name: string; project_id: string | null; allowed_origins: string[] | null; created_at: string };
+type HmProject = { key: string; name: string; project_id: string | null; allowed_origins: string[] | null; snapshots: boolean; created_at: string };
 
 const COLLECT_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/hm-collect`;
 const snippetFor = (key: string) =>
@@ -42,7 +43,7 @@ const Heatmaps: React.FC = () => {
   const [codeOpen, setCodeOpen] = useState(false);
 
   const load = useCallback(async (select?: string) => {
-    const { data, error } = await supabase.from("hm_projects").select("key,name,project_id,allowed_origins,created_at").order("created_at", { ascending: false });
+    const { data, error } = await supabase.from("hm_projects").select("key,name,project_id,allowed_origins,snapshots,created_at").order("created_at", { ascending: false });
     if (error) { toast.error("Couldn't load heatmap projects"); setLoading(false); return; }
     setProjects(data ?? []);
     setSelected((cur) => select ?? (data?.some((p) => p.key === cur) ? cur : data?.[0]?.key ?? ""));
@@ -81,7 +82,7 @@ const Heatmaps: React.FC = () => {
               ? <Badge variant="secondary" className="gap-1"><ShieldCheck className="h-3 w-3" />{project.allowed_origins.length} allowed site{project.allowed_origins.length === 1 ? "" : "s"}</Badge>
               : <Badge variant="outline" className="gap-1 border-amber-500 text-amber-700"><ShieldAlert className="h-3 w-3" />Open: any site can send data</Badge>)}
           </div>
-          {project && <HeatmapView key={project.key} projectKey={project.key} />}
+          {project && <HeatmapView key={project.key} projectKey={project.key} snapshotsEnabled={project.snapshots} />}
         </>
       )}
 
@@ -175,6 +176,16 @@ function TrackingCodeDialog({ project, open, onOpenChange, onSaved }) {
     try { await navigator.clipboard.writeText(snippet); toast.success("Copied"); } catch { toast.error("Couldn't copy. Select the code and copy it manually."); }
   };
 
+  const [snapBusy, setSnapBusy] = useState(false);
+  const setSnapshots = async (on: boolean) => {
+    setSnapBusy(true);
+    const { error } = await supabase.from("hm_projects").update({ snapshots: on }).eq("key", project.key); // switching off also deletes saved copies (database trigger)
+    setSnapBusy(false);
+    if (error) return toast.error("Couldn't change page snapshots");
+    toast.success(on ? "Page snapshots on" : "Page snapshots off. Saved copies were deleted.");
+    onSaved();
+  };
+
   const saveSites = async () => {
     let origins: string[];
     try { origins = parseOrigins(sites); } catch (e) { return toast.error(e.message); }
@@ -207,6 +218,17 @@ function TrackingCodeDialog({ project, open, onOpenChange, onSaved }) {
             <Textarea id="hm-sites" rows={3} value={sites} placeholder={"https://prototype.example.com"} onChange={(e) => setSites(e.target.value)} />
             <p className="text-xs text-muted-foreground">One site per line. Leave empty to accept data from any site. Do this before you go live: once set, visits from anywhere else are ignored.</p>
             <Button size="sm" disabled={busy} onClick={saveSites}>{busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Save allowed sites</Button>
+          </div>
+          <div className="space-y-2 border-t pt-4">
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="hm-snap">Page snapshots</Label>
+              <Switch id="hm-snap" checked={project.snapshots} disabled={snapBusy} onCheckedChange={setSnapshots} />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {project.snapshots
+                ? "On. A copy of each page is saved so heatmaps still show it after your site changes or if it can't be embedded. The page's visible text is saved, with emails and long numbers masked. Scripts, form values and anything marked data-hm-ignore are left out. Turning this off deletes saved snapshots."
+                : "Off. Heatmaps show the live page, which stays blank if the site doesn't allow being embedded. Turn on to save a copy of each page. This stores the page's visible text, with emails and long numbers masked."}
+            </p>
           </div>
         </div>
       </DialogContent>

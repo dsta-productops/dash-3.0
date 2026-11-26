@@ -1,7 +1,9 @@
 // Heatmap tracker SDK (core). Usage:
 // <script src="https://dash-host/t.js" data-key="PROJECT_KEY" data-endpoint="https://<ref>.supabase.co/functions/v1/hm-collect" async></script>
 // Never captures text or input values; only geometry + a CSS selector (+ the owner's data-hm-label, if any).
-// Built by `npm run build:tracker` into public/t.js. Page snapshots and usability-test context are added in later steps.
+// Exception: if the project owner turns on page snapshots, one sanitized copy of each page is sent
+// (scripts, form values and [data-hm-ignore] regions removed; emails and long numbers masked).
+// Built by `npm run build:tracker` into public/t.js. Usability-test context is added in a later step.
 
 import { redactUrl } from "../../supabase/functions/_shared/redact.ts";
 
@@ -24,6 +26,8 @@ const INTERACTIVE =
 const script = document.currentScript as HTMLScriptElement | null;
 const key = script?.dataset.key;
 const endpoint = script?.dataset.endpoint;
+// Snapshots go to the sibling function (.../hm-collect -> .../hm-snapshot); data-snapshot-endpoint overrides.
+const snapEndpoint = script?.dataset.snapshotEndpoint ?? endpoint?.replace(/hm-collect(?=[?#]|$)/, "hm-snapshot");
 
 if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
   const sid = crypto.randomUUID();
@@ -149,6 +153,7 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
     maxDepth = 0;
     sentDepth = 0;
     pageUrl = redactUrl(location.origin + location.pathname);
+    scheduleSnapshot();
   };
   for (const m of ["pushState", "replaceState"] as const) {
     const orig = history[m];
@@ -160,6 +165,104 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
     };
   }
   addEventListener("popstate", () => { finish(); routeChanged(); });
+
+
+  // ---- Page snapshots (only when the project has them switched on; the server decides) ----
+  const snapped = new Set<string>();
+  let snapTimer: number | undefined;
+  const MASK = /[\w.+-]+@[\w-]+\.[\w.-]+|\d{6,}/g;
+  const MAX_SNAPSHOT = 2 * 1024 * 1024; // the server refuses anything larger
+
+  /** A script-free, form-value-free, masked copy of the page, with its styles inlined so it doesn't depend on the site's files. */
+  const buildSnapshot = (): string => {
+    const root = document.documentElement.cloneNode(true) as HTMLElement;
+    root.querySelectorAll("script,noscript,iframe,object,embed,template,meta[http-equiv],[data-hm-bar],link[rel~=preload],link[rel~=modulepreload],link[rel~=prefetch]").forEach((n) => n.remove());
+
+    // Regions the page owner opted out keep their size but lose their content.
+    const liveIgnored = document.querySelectorAll("[data-hm-ignore]");
+    root.querySelectorAll("[data-hm-ignore]").forEach((el, i) => {
+      const r = liveIgnored[i]?.getBoundingClientRect();
+      el.replaceChildren();
+      (el as HTMLElement).style.cssText = `display:block;overflow:hidden;background:#e5e7eb;width:${Math.round(r?.width ?? 0)}px;height:${Math.round(r?.height ?? 0)}px`;
+    });
+
+    root.querySelectorAll("*").forEach((el) => {
+      for (const a of Array.from(el.attributes)) if (/^on/i.test(a.name)) el.removeAttribute(a.name);
+      if (el.matches("input,textarea,select")) {
+        el.removeAttribute("value");
+        el.removeAttribute("checked");
+        if (el.tagName === "TEXTAREA") el.textContent = "";
+        if (el.tagName === "SELECT") el.querySelectorAll("option").forEach((o) => o.removeAttribute("selected"));
+        if ((el as HTMLInputElement).type === "hidden") el.remove();
+      }
+      const href = el.getAttribute("href");
+      if (href && el.tagName === "A") {
+        try { el.setAttribute("href", redactUrl(new URL(href, location.href).href.split("#")[0].split("?")[0])); } catch { el.removeAttribute("href"); }
+      }
+      if (el.tagName === "IMG") {
+        const img = el as HTMLImageElement;
+        if (img.currentSrc) { img.setAttribute("src", img.currentSrc); img.removeAttribute("srcset"); img.removeAttribute("loading"); }
+      }
+    });
+
+    // Mask emails and long numbers in visible text.
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.parentElement?.tagName !== "STYLE") n.nodeValue = (n.nodeValue ?? "").replace(MASK, "•••");
+    }
+
+    // Styles: inline what the browser has loaded so the copy doesn't depend on the stylesheet files surviving.
+    root.querySelectorAll('style,link[rel~="stylesheet"]').forEach((n) => n.remove());
+    const head = root.querySelector("head") ?? root.insertBefore(document.createElement("head"), root.firstChild);
+    const abs = (css: string, base: string) =>
+      css.replace(/url\((['"]?)(?!data:|https?:|#|\/\/)([^)'"]+)\1\)/g, (_m, q, u) => { try { return `url(${q}${new URL(u, base).href}${q})`; } catch { return _m; } });
+    const sheets = [...Array.from(document.styleSheets), ...Array.from(document.adoptedStyleSheets ?? [])];
+    for (const sh of sheets) {
+      try {
+        const st = document.createElement("style");
+        if (sh.media?.mediaText) st.media = sh.media.mediaText;
+        st.textContent = abs(Array.from(sh.cssRules).map((r) => r.cssText).join("\n"), (sh as CSSStyleSheet).href ?? location.href);
+        head.append(st);
+      } catch {
+        if ((sh as CSSStyleSheet).href) { // cross-origin sheet: can't read its rules, link to it instead
+          const l = document.createElement("link");
+          l.rel = "stylesheet";
+          l.href = (sh as CSSStyleSheet).href!;
+          head.append(l);
+        }
+      }
+    }
+    const base = document.createElement("base");
+    base.href = location.href;
+    head.prepend(base);
+    return "<!doctype html>" + root.outerHTML;
+  };
+
+  const takeSnapshot = async () => {
+    if (!snapEndpoint || snapEndpoint === endpoint) return;
+    const raw = location.origin + location.pathname;
+    if (redactUrl(raw) !== raw) return; // address held personal ids: never snapshot
+    const slot = raw + "|" + (innerWidth < 768 ? "m" : innerWidth < 1100 ? "t" : "d");
+    if (snapped.has(slot)) return;
+    snapped.add(slot);
+    try {
+      const q = new URLSearchParams({ key: key!, url: raw, vw: String(innerWidth) });
+      const r = await fetch(`${snapEndpoint}?${q}`);
+      if (!r.ok || !(await r.json()).want) return;
+      const html = buildSnapshot();
+      if (html.length > MAX_SNAPSHOT) return;
+      await fetch(snapEndpoint, {
+        method: "POST", headers: { "content-type": "text/plain" },
+        body: JSON.stringify({ key, url: raw, vw: innerWidth, vh: innerHeight, html }),
+      });
+    } catch { /* snapshots are best-effort */ }
+  };
+  function scheduleSnapshot() {
+    clearTimeout(snapTimer);
+    snapTimer = setTimeout(() => void takeSnapshot(), 2000) as unknown as number; // let the page settle first
+  }
+  if (document.readyState === "complete") scheduleSnapshot();
+  else addEventListener("load", scheduleSnapshot, { once: true });
 
   setInterval(flush, 5000);
   addEventListener("pagehide", finish);

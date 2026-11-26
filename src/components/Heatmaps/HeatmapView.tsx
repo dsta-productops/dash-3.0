@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { DEVICES, hmApi, type Device, type HeatmapData, type PageRow } from "@/heatmap/api";
+import { DEVICES, hmApi, type Device, type HeatmapData, type PageRow, type Snapshot } from "@/heatmap/api";
 import { HeatmapStage } from "./HeatmapStage";
 
 const pathOf = (url: string) => { try { return new URL(url).pathname || "/"; } catch { return url; } };
@@ -15,12 +15,13 @@ const hostOf = (url: string) => { try { return new URL(url).host; } catch { retu
 const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : "—");
 
 /** Click heatmap for one project. The chosen page and device live in the address (?page=&device=), so Back, Refresh and copied links return to the same view. */
-export function HeatmapView({ projectKey }: { projectKey: string }) {
+export function HeatmapView({ projectKey, snapshotsEnabled }: { projectKey: string; snapshotsEnabled: boolean }) {
   const [params, setParams] = useSearchParams();
   const [pages, setPages] = useState<PageRow[] | null>(null);
   const [pagesError, setPagesError] = useState(false);
   const [data, setData] = useState<HeatmapData | null>(null);
   const [dataError, setDataError] = useState(false);
+  const [snap, setSnap] = useState<Snapshot | null | undefined>(undefined); // undefined = loading
   const [nonce, setNonce] = useState(0);
 
   const loadPages = useCallback(async () => {
@@ -67,6 +68,17 @@ export function HeatmapView({ projectKey }: { projectKey: string }) {
       .then((d) => { if (id === latest.current) setData(d); })
       .catch(() => { if (id === latest.current) setDataError(true); });
   }, [projectKey, url, device, nonce]);
+
+  // The saved copy of this page + device, if the project keeps snapshots. Same "newest selection wins" rule.
+  const snapLatest = useRef(0);
+  useEffect(() => {
+    if (!url || !device || !snapshotsEnabled) { setSnap(snapshotsEnabled ? undefined : null); return; }
+    const id = ++snapLatest.current;
+    setSnap(undefined);
+    hmApi.snapshot(projectKey, url, device)
+      .then((s) => { if (id === snapLatest.current) setSnap(s ?? null); })
+      .catch(() => { if (id === snapLatest.current) setSnap(null); }); // can't load it: fall back to the live page
+  }, [projectKey, url, device, snapshotsEnabled, nonce]);
 
   const refresh = () => { loadPages(); setNonce((n) => n + 1); };
 
@@ -132,10 +144,17 @@ export function HeatmapView({ projectKey }: { projectKey: string }) {
         </Alert>
       )}
 
-      {url && device && <HeatmapStage url={url} device={device} data={data} />}
+      {url && device && <HeatmapStage url={url} device={device} data={data} snapshot={snap} />}
+      {snap && (
+        <p className="text-xs text-muted-foreground">
+          Showing the page as it looked on {new Date(snap.takenAt).toLocaleDateString(undefined, { dateStyle: "medium" })}.
+        </p>
+      )}
       <p className="text-xs text-muted-foreground">
-        Blue = fewer clicks, red = more. Red circles mark rage clicks (3 fast clicks in one spot). If the page behind the heat is blank,
-        the site doesn't allow being shown inside another page; saved page snapshots will cover that case.
+        Blue = fewer clicks, red = more. Red circles mark rage clicks (3 fast clicks in one spot).
+        {snap ? "" : snapshotsEnabled
+          ? " Page snapshots are on: one is saved the next time someone visits this page at this screen size. Until then the live page is shown, and it is blank if the site doesn't allow being embedded."
+          : " If the page behind the heat is blank, the site doesn't allow being shown inside another page. Turn on page snapshots in Get tracking code to keep a copy of each page."}
       </p>
     </div>
   );

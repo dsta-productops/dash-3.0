@@ -1,9 +1,10 @@
 // @ts-nocheck
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { drawHeat } from "@/heatmap/drawHeat";
-import type { Device, HeatmapData } from "@/heatmap/api";
+import type { Device, HeatmapData, Snapshot } from "@/heatmap/api";
+import { prepareSnapshot } from "@/heatmap/snapshotHtml";
 
 // Fallback widths when nothing was recorded, per device bucket (matches the tracker's device buckets).
 const FALLBACK_WIDTH: Record<Device, number> = { desktop: 1280, tablet: 900, mobile: 390 };
@@ -12,10 +13,16 @@ const MIN_W = 320, MAX_W = 4000;
 // The server bins clicks into bands (10px for heat, 20px for rage clicks) and reports each band's top edge.
 const HEAT_BAND = 10, RAGE_BAND = 20;
 
-type Props = { url: string; device: Device; data: HeatmapData | null };
+type Props = {
+  url: string;
+  device: Device;
+  data: HeatmapData | null;
+  /** The saved copy of the page: undefined while loading, null if there isn't one (the live page is shown instead). */
+  snapshot: Snapshot | null | undefined;
+};
 
 /** The page preview with the heat layer and rage-click markers on top. */
-export function HeatmapStage({ url, device, data }: Props) {
+export function HeatmapStage({ url, device, data, snapshot }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [containerWidth, setContainerWidth] = useState(0);
@@ -35,6 +42,12 @@ export function HeatmapStage({ url, device, data }: Props) {
   const h = Math.max(data?.dims?.dh ?? 1000, 600);
   const scale = containerWidth ? Math.min(1, containerWidth / w) : 1;
 
+  // The saved page, made safe and with vh units turned into pixels using the window the visitors had.
+  const snapDoc = useMemo(
+    () => (snapshot && data ? prepareSnapshot(snapshot.html, { w, vh: data?.dims?.vh ?? snapshot.vh }) : null),
+    [snapshot, data, w],
+  );
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !data) return;
@@ -50,15 +63,15 @@ export function HeatmapStage({ url, device, data }: Props) {
     <div ref={wrapRef} className="w-full overflow-hidden rounded-md border bg-muted">
       <div className="mx-auto" style={{ width: w * scale, height: h * scale }}>
         <div className="relative origin-top-left bg-white" style={{ width: w, height: h, transform: `scale(${scale})` }}>
-          {/* No allow-scripts: the page renders for reference, but its own tracker can't record this dashboard view. */}
-          {!redacted && (
-            <iframe
-              title={`Preview of ${url}`}
-              src={url}
-              sandbox="allow-same-origin"
-              scrolling="no"
-              className="pointer-events-none block h-full w-full border-0"
-            />
+          {/* sandbox="" = no scripts, unique origin: a saved (or forged) page can't run code or reach the dashboard. */}
+          {!redacted && snapDoc && (
+            <iframe title={`Saved copy of ${url}`} srcDoc={snapDoc} sandbox="" scrolling="no"
+              className="pointer-events-none block h-full w-full border-0 bg-white" />
+          )}
+          {/* No snapshot: the live page. No allow-scripts, so its own tracker can't record this dashboard view. */}
+          {!redacted && snapshot === null && (
+            <iframe title={`Preview of ${url}`} src={url} sandbox="allow-same-origin" scrolling="no"
+              className="pointer-events-none block h-full w-full border-0" />
           )}
           <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0" style={{ width: w, height: h }} />
           {data?.rage.points.map((p) => (
@@ -78,7 +91,7 @@ export function HeatmapStage({ url, device, data }: Props) {
               </AlertDescription>
             </Alert>
           )}
-          {!data && <Skeleton className="absolute inset-0 rounded-none" />}
+          {(!data || (snapshot === undefined && !redacted)) && <Skeleton className="absolute inset-0 rounded-none" />}
         </div>
       </div>
     </div>
