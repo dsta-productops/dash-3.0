@@ -3,12 +3,15 @@
 // Never captures text or input values; only geometry + a CSS selector (+ the owner's data-hm-label, if any).
 // Exception: if the project owner turns on page snapshots, one sanitized copy of each page is sent
 // (scripts, form values and [data-hm-ignore] regions removed; emails and long numbers masked).
-// Built by `npm run build:tracker` into public/t.js. Usability-test context is added in a later step.
+// Usability tests: a participant link opens the prototype with ?hm_t=<test>&hm_p=<participant>. The tracker remembers
+// them for the tab, removes them from the address, tags that visit's events, records the pages reached, and shows a
+// small task bar with "I'm done" / "I can't do this". Pressing either stops recording.
+// Built by `npm run build:tracker` into public/t.js.
 
 import { redactUrl } from "../../supabase/functions/_shared/redact.ts";
 
 type Ev = {
-  t: "click" | "move" | "scroll";
+  t: "click" | "move" | "scroll" | "view";
   x: number; // px from document left
   y: number; // px from document top
   ts: number; // ms since session start
@@ -17,6 +20,7 @@ type Ev = {
   lb?: string; // click: the nearest data-hm-label (a name the page owner chose)
   rg?: 0 | 1; // click: 1 on the click that completes a rage burst (3 fast clicks in one spot)
   depth?: number; // scroll: max % of document reached
+  at?: number; // view: epoch ms the page was shown (test participants only)
 };
 
 // Anything a visitor would reasonably expect to respond to a click.
@@ -28,12 +32,35 @@ const key = script?.dataset.key;
 const endpoint = script?.dataset.endpoint;
 // Snapshots go to the sibling function (.../hm-collect -> .../hm-snapshot); data-snapshot-endpoint overrides.
 const snapEndpoint = script?.dataset.snapshotEndpoint ?? endpoint?.replace(/hm-collect(?=[?#]|$)/, "hm-snapshot");
+// Usability-test calls (task text, "I'm done") go to .../hm-test; data-test-endpoint overrides.
+const testEndpoint = script?.dataset.testEndpoint ?? endpoint?.replace(/hm-collect(?=[?#]|$)/, "hm-test");
 
 if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
   const sid = crypto.randomUUID();
   const start = Date.now();
   let queue: Ev[] = [];
   let pageUrl = redactUrl(location.origin + location.pathname); // updated on SPA route changes
+  let stopped = false; // a participant who ended the task is no longer recorded
+
+  // Usability-test context. The participant link adds ?hm_t=<test>&hm_p=<participant>; remember it for the
+  // tab (sessionStorage), then clean the URL so the prototype never sees our parameters.
+  let testId: string | null = null;
+  let pid: string | null = null;
+  try {
+    const qs = new URLSearchParams(location.search);
+    const t = qs.get("hm_t"), p = qs.get("hm_p");
+    if (t && p) {
+      sessionStorage.setItem("hm_t", t);
+      sessionStorage.setItem("hm_p", p);
+      sessionStorage.removeItem("hm_done");
+      qs.delete("hm_t");
+      qs.delete("hm_p");
+      const rest = qs.toString();
+      history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
+    }
+    if (sessionStorage.getItem("hm_done")) stopped = true;
+    else { testId = sessionStorage.getItem("hm_t"); pid = sessionStorage.getItem("hm_p"); }
+  } catch { /* storage blocked: record as an ordinary visit */ }
 
   const docSize = () => ({
     w: Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth ?? 0),
@@ -61,7 +88,7 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
     if (!queue.length) return;
     const d = docSize();
     const body = JSON.stringify({
-      key, sid,
+      key, sid, test: testId, pid,
       url: pageUrl,
       vw: innerWidth, vh: innerHeight, dw: d.w, dh: d.h,
       events: queue,
@@ -74,6 +101,7 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
   };
 
   const push = (e: Ev) => {
+    if (stopped) return;
     queue.push(e);
     if (queue.length >= 50) flush();
   };
@@ -108,7 +136,11 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
     return near === 3;
   };
 
+  let bar: HTMLElement | null = null; // the task bar below; its own clicks and movement aren't part of the test
+  const onBar = (e: Event) => !!bar && e.composedPath().includes(bar);
+
   addEventListener("click", (e) => {
+    if (onBar(e)) return;
     const el = e.target instanceof Element ? e.target : null;
     if (el?.closest("[data-hm-ignore]")) return; // page owner opted this region out
     // Never keep a selector for form fields: ids and names there can contain personal data.
@@ -127,6 +159,7 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
 
   let lastMove = 0;
   addEventListener("mousemove", (e) => {
+    if (onBar(e)) return;
     if (e.target instanceof Element && e.target.closest("[data-hm-ignore]")) return;
     const now = Date.now();
     if (now - lastMove < 150) return; // throttle ~7/s
@@ -148,11 +181,16 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
     flush();
   };
 
+  // Test participants only: note each page they reach, so the dashboard can tell whether they got to the goal.
+  const view = () => { if (testId && pid) push({ t: "view", x: 0, y: 0, ts: Date.now() - start, at: Date.now() }); };
+
   // Single-page apps and prototypes: attribute events to the page they happened on.
   const routeChanged = () => {
     maxDepth = 0;
     sentDepth = 0;
+    const before = pageUrl;
     pageUrl = redactUrl(location.origin + location.pathname);
+    if (pageUrl !== before) view(); // a replaceState on the same page (frameworks do this) isn't a new page
     scheduleSnapshot();
   };
   for (const m of ["pushState", "replaceState"] as const) {
@@ -239,7 +277,7 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
   };
 
   const takeSnapshot = async () => {
-    if (!snapEndpoint || snapEndpoint === endpoint) return;
+    if (stopped || !snapEndpoint || snapEndpoint === endpoint) return;
     const raw = location.origin + location.pathname;
     if (redactUrl(raw) !== raw) return; // address held personal ids: never snapshot
     const slot = raw + "|" + (innerWidth < 768 ? "m" : innerWidth < 1100 ? "t" : "d");
@@ -264,7 +302,51 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
   if (document.readyState === "complete") scheduleSnapshot();
   else addEventListener("load", scheduleSnapshot, { once: true });
 
+  view(); // the page this visit started on
   setInterval(flush, 5000);
   addEventListener("pagehide", finish);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") finish(); });
+
+  // ---- Task bar: shows the participant their task and lets them end it. ----
+  if (testId && pid && !stopped && testEndpoint) {
+    fetch(`${testEndpoint}?id=${encodeURIComponent(testId)}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((test: { task: string }) => {
+        const host = document.createElement("div");
+        host.setAttribute("data-hm-bar", "");
+        host.style.cssText = "all:initial;position:fixed;left:0;right:0;bottom:16px;z-index:2147483647;display:flex;justify-content:center;pointer-events:none";
+        const root = host.attachShadow({ mode: "open" });
+        // A self-contained widget on someone else's page, so its colours and fonts are fixed.
+        root.innerHTML = `<style>
+          .bar{pointer-events:auto;box-sizing:border-box;max-width:min(640px,calc(100vw - 32px));display:flex;gap:16px;align-items:center;flex-wrap:wrap;
+            padding:12px 16px;background:#fff;color:#1a1a2e;border:1px solid #d5d9e4;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);font:14px/1.4 system-ui,sans-serif}
+          .task{flex:1 1 220px} .task b{display:block;font-size:12px;color:#55607a;margin-bottom:2px}
+          .btns{display:flex;gap:8px}
+          button{font:inherit;font-weight:600;border-radius:8px;padding:8px 14px;cursor:pointer;border:1px solid #1a1a2e;background:#1a1a2e;color:#fff}
+          button.o{background:#fff;color:#1a1a2e;border-color:#b9c0d0}
+          button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+        </style>
+        <div class="bar" role="region" aria-label="Study task">
+          <div class="task"><b>Your task</b><span id="t"></span></div>
+          <div class="btns"><button id="done">I'm done</button><button id="stuck" class="o">I can't do this</button></div>
+        </div>`;
+        (root.getElementById("t") as HTMLElement).textContent = test.task; // textContent: the task is never parsed as HTML
+        bar = host;
+        document.documentElement.append(host);
+
+        const end = (outcome: "done" | "gave_up") => {
+          finish();         // send what we have
+          stopped = true;   // then stop recording
+          try { sessionStorage.setItem("hm_done", "1"); } catch { /* ignore */ }
+          fetch(testEndpoint, {
+            method: "POST", keepalive: true, headers: { "content-type": "text/plain" },
+            body: JSON.stringify({ action: "complete", id: testId, pid, outcome, at: Date.now() }),
+          }).catch(() => {});
+          (root.querySelector(".bar") as HTMLElement).textContent = "Thanks, you can close this tab now.";
+        };
+        root.getElementById("done")!.addEventListener("click", () => end("done"));
+        root.getElementById("stuck")!.addEventListener("click", () => end("gave_up"));
+      })
+      .catch(() => { /* test not found: behave like a normal tracked page */ });
+  }
 }

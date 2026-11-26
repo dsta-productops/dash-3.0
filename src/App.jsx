@@ -37,6 +37,7 @@ import HelpCentre from "./pages/HelpCentre";
 import SubmitFeedback from "./pages/SubmitFeedback";
 import AdminFeedback from "./pages/AdminFeedback";
 import Heatmaps from "./pages/Heatmaps";
+import ParticipantTest from "./pages/ParticipantTest";
 
 import { Toaster } from "./components/ui/toaster";
 import { Toaster as SonnerToaster } from "sonner";
@@ -101,6 +102,8 @@ const App = () => {
             <Route path="/pulse-check" element={<ProtectedRoute requireUXSC><AppLayout><PulseCheck /></AppLayout></ProtectedRoute>} />
             <Route path="/question-bank" element={<ProtectedRoute><AppLayout><QuestionBank /></AppLayout></ProtectedRoute>} />
             <Route path="/test-results" element={<ProtectedRoute><AppLayout><TestResults /></AppLayout></ProtectedRoute>} />
+            {/* Public: usability-test participants never sign in */}
+            <Route path="/t/:id" element={<ParticipantTest />} />
             <Route path="/survey" element={<AppLayout isSurveyPage><SurveyForm /></AppLayout>} />
             <Route path="/notifications" element={<ProtectedRoute><AppLayout><Notifications /></AppLayout></ProtectedRoute>} />
             <Route path="/notifications/:id" element={<ProtectedRoute><AppLayout><Notifications /></AppLayout></ProtectedRoute>} />

@@ -6,6 +6,27 @@ import { supabase } from "@/integrations/supabase/client";
 export type Device = "desktop" | "tablet" | "mobile";
 export const DEVICES: Device[] = ["desktop", "tablet", "mobile"];
 
+export type TaskResult = "direct" | "indirect" | "failed" | "incomplete";
+export type TestSummary = {
+  id: string; name: string; url: string; task: string; createdAt: string;
+  goal: string | null; // success page, if the test defines one
+  participants: number; done: number; gaveUp: number;
+  succeeded: number; // reached the success page (or, without one, pressed "I'm done")
+  attempted: number; // participants who have either succeeded or failed
+  medianMs: number | null; // median time of those who succeeded
+};
+export type TestResults = {
+  goal: string | null;
+  expected: string[];
+  participants: { label: string; outcome: "done" | "gave_up" | null; result: TaskResult | null; timeMs: number | null; pages: number }[];
+  summary: { attempted: number; succeeded: number; direct: number; indirect: number; failed: number; medianMs: number | null };
+  pages: { path: string; visitors: number; medianMs: number | null }[];
+};
+export type Participant = { label: string; outcome: "done" | "gave_up" | null; consentedAt: string; finishedAt: string | null };
+export type PublicTest = { id: string; name: string; task: string; note: string | null };
+/** Limits the heatmap to one usability test, or one participant of it. */
+export type Filters = { test?: string; participant?: string };
+
 export type Status = { events: number; sessions: number; lastEventAt: string | null };
 export type PageRow = { url: string; device: Device; sessions: number; clicks: number };
 export type Snapshot = { html: string; vw: number; vh: number | null; takenAt: string };
@@ -27,9 +48,58 @@ async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
 
 export const hmApi = {
   status: (key: string) => rpc<Status>("hm_status", { _key: key }),
-  pages: async (key: string): Promise<PageRow[]> =>
-    (await rpc<PageRow[]>("hm_pages", { _key: key })).map((r) => ({ ...r, sessions: Number(r.sessions), clicks: Number(r.clicks) })),
+  pages: async (key: string, f: Filters = {}): Promise<PageRow[]> =>
+    (await rpc<PageRow[]>("hm_pages", { _key: key, _test: f.test ?? null, _participant: f.participant ?? null }))
+      .map((r) => ({ ...r, sessions: Number(r.sessions), clicks: Number(r.clicks) })),
   /** The saved copy of a page, or null if there isn't one. */
   snapshot: (key: string, url: string, device: Device) => rpc<Snapshot | null>("hm_snapshot", { _key: key, _url: url, _device: device }),
-  heatmap: (key: string, url: string, device: Device) => rpc<HeatmapData>("hm_heatmap", { _key: key, _url: url, _device: device, _type: "click" }),
+  heatmap: (key: string, url: string, device: Device, f: Filters = {}) =>
+    rpc<HeatmapData>("hm_heatmap", { _key: key, _url: url, _device: device, _type: "click", _test: f.test ?? null, _participant: f.participant ?? null }),
+
+  // usability tests
+  tests: (key: string) => rpc<TestSummary[]>("hm_tests", { _key: key }),
+  testResults: (testId: string) => rpc<TestResults>("hm_test_results", { _test: testId }),
+  participants: (testId: string) => rpc<Participant[]>("hm_test_participants", { _test: testId }),
+  deleteParticipant: (testId: string, label: string) => rpc<boolean>("hm_delete_participant", { _test: testId, _label: label }),
+  /** Managers only (row-level security). Deleting a test also deletes its participants, page visits and recorded clicks. */
+  createTest: async (key: string, t: NewTest): Promise<string> => {
+    const { data, error } = await supabase.from("hm_tests")
+      .insert({ project_key: key, name: t.name, prototype_url: t.prototype_url, task: t.task, note: t.note, goal_path: t.goal_path, expected_paths: t.expected_paths })
+      .select("id").single();
+    if (error) throw new Error(error.message);
+    return data.id;
+  },
+  deleteTest: async (testId: string) => {
+    const { error } = await supabase.from("hm_tests").delete().eq("id", testId);
+    if (error) throw new Error(error.message);
+  },
 };
+export type NewTest = { name: string; prototype_url: string; task: string; note: string | null; goal_path: string | null; expected_paths: string[] };
+
+// ---- the participant's side: no sign-in, so these call the public hm-test function directly ----
+export class HttpError extends Error {
+  constructor(public status: number) { super(`Request failed (${status})`); }
+}
+const TEST_FN = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/hm-test`;
+export const hmTestApi = {
+  info: async (id: string): Promise<PublicTest> => {
+    const r = await fetch(`${TEST_FN}?id=${encodeURIComponent(id)}`);
+    if (!r.ok) throw new HttpError(r.status);
+    return r.json();
+  },
+  /** Consent given: registers the participant and returns the prototype address, tagged for the tracker. */
+  join: async (id: string, label?: string): Promise<{ pid: string; url: string }> => {
+    // text/plain keeps this a "simple" request (no CORS preflight); the function parses it as JSON.
+    const r = await fetch(TEST_FN, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ action: "join", id, label }) });
+    if (!r.ok) throw new HttpError(r.status);
+    return r.json();
+  },
+};
+
+export function formatDuration(ms: number | null | undefined) {
+  if (ms == null) return "–";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}

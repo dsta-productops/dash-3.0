@@ -6,6 +6,9 @@ import { checkSite, clampInt, db, deviceOf, num, reply, takeBudget } from "../_s
 
 const MAX_BODY = 64 * 1024;
 const MAX_EVENTS = 200;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A time reported by a browser, trusted only if it's within a day of the server's clock. */
+const clientTime = (v: unknown, now: number) => (typeof v === "number" && Number.isFinite(v) && Math.abs(v - now) < 86_400_000 ? Math.round(v) : now);
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return reply(204);
@@ -33,18 +36,35 @@ Deno.serve(async (req) => {
   if (ok === null) return reply(500, { error: "unavailable" });
   if (!ok) return reply(429, { error: "too many events" });
 
+  // Usability-test context: only if the test belongs to this project and the participant really joined it.
+  let testId: string | null = null, participant: string | null = null;
+  if (typeof b.test === "string" && UUID.test(b.test) && typeof b.pid === "string" && b.pid) {
+    const pid = b.pid.slice(0, 40);
+    const { data: t } = await db.from("hm_tests").select("id").eq("id", b.test).eq("project_key", b.key).maybeSingle();
+    if (t) {
+      const { data: p } = await db.from("hm_participants").select("label").eq("test_id", b.test).eq("label", pid).maybeSingle();
+      if (p) { testId = b.test; participant = pid; }
+    }
+  }
+
   const storedUrl = redactUrl(b.url).slice(0, 500); // ids / emails / tokens in the path never reach the database
   const device = deviceOf(num(b.vw));
   const sid = b.sid.slice(0, 64);
   const vw = clampInt(b.vw, 1, 100_000), vh = clampInt(b.vh, 1, 100_000);
   const dw = clampInt(b.dw, 1, 100_000), dh = clampInt(b.dh, 1, 1_000_000);
 
-  const rows = [];
+  const now = Date.now();
+  const rows = [], views = [];
   for (const e of events) {
+    if (e?.t === "view") {
+      // Pages reached during a test (never recorded for ordinary visitors). Times come from the participant's browser.
+      if (testId && participant) views.push({ project_key: b.key, test_id: testId, participant, session_id: sid, url: storedUrl, at: new Date(clientTime(e.at, now)).toISOString() });
+      continue;
+    }
     if (!["click", "move", "scroll"].includes(e?.t)) continue;
     const click = e.t === "click";
     rows.push({
-      project_key: b.key, session_id: sid, url: storedUrl, device, type: e.t,
+      project_key: b.key, session_id: sid, url: storedUrl, device, type: e.t, test_id: testId, participant,
       x: clampInt(e.x, 0, 1_000_000), y: clampInt(e.y, 0, 1_000_000), vw, vh, dw, dh,
       depth: e.depth == null ? null : clampInt(e.depth, 0, 100),
       selector: e.sel ? String(e.sel).slice(0, 300) : null,
@@ -55,6 +75,10 @@ Deno.serve(async (req) => {
   }
   if (rows.length) {
     const { error } = await db.from("hm_events").insert(rows);
+    if (error) return reply(500, { error: "unavailable" });
+  }
+  if (views.length) {
+    const { error } = await db.from("hm_pageviews").insert(views);
     if (error) return reply(500, { error: "unavailable" });
   }
   return reply(204);

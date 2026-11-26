@@ -1,5 +1,6 @@
 // @ts-nocheck
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Code2, Loader2, Plus, ShieldAlert, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
@@ -14,7 +15,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { HeatmapView } from "@/components/Heatmaps/HeatmapView";
-import { hmApi } from "@/heatmap/api";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TestsTab } from "@/components/Heatmaps/TestsTab";
+import { ConfirmDelete, NewTestDialog, TestLinkDialog } from "@/components/Heatmaps/TestDialogs";
+import { hmApi, type TestSummary } from "@/heatmap/api";
 
 type HmProject = { key: string; name: string; project_id: string | null; allowed_origins: string[] | null; snapshots: boolean; created_at: string };
 
@@ -38,20 +42,38 @@ const Heatmaps: React.FC = () => {
   const { isUXSC } = useAuth();
   const [projects, setProjects] = useState<HmProject[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<string>("");
+  const [params, setParams] = useSearchParams();
   const [createOpen, setCreateOpen] = useState(false);
   const [codeOpen, setCodeOpen] = useState(false);
+  const [tests, setTests] = useState<TestSummary[] | null>(null);
+  const [newTestOpen, setNewTestOpen] = useState(false);
+  const [linkFor, setLinkFor] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<TestSummary | null>(null);
 
-  const load = useCallback(async (select?: string) => {
+  const load = useCallback(async () => {
     const { data, error } = await supabase.from("hm_projects").select("key,name,project_id,allowed_origins,snapshots,created_at").order("created_at", { ascending: false });
     if (error) { toast.error("Couldn't load heatmap projects"); setLoading(false); return; }
     setProjects(data ?? []);
-    setSelected((cur) => select ?? (data?.some((p) => p.key === cur) ? cur : data?.[0]?.key ?? ""));
     setLoading(false);
+    return data ?? [];
   }, []);
   useEffect(() => { load(); }, [load]);
 
+  // The project and the tab live in the address (?project=&tab=), so Back, Refresh and copied links return to the same view.
+  const selected = projects.some((p) => p.key === params.get("project")) ? params.get("project") : projects[0]?.key ?? "";
   const project = useMemo(() => projects.find((p) => p.key === selected), [projects, selected]);
+  const tab = params.get("tab") === "tests" ? "tests" : "heatmaps";
+  const update = (changes: Record<string, string | null>) => {
+    const p = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(changes)) (v === null ? p.delete(k) : p.set(k, v));
+    setParams(p);
+  };
+
+  const loadTests = useCallback(async () => {
+    if (!selected) { setTests([]); return; }
+    try { setTests(await hmApi.tests(selected)); } catch { setTests([]); toast.error("Couldn't load the tests"); }
+  }, [selected]);
+  useEffect(() => { setTests(null); loadTests(); }, [loadTests]);
 
   if (loading) return <div className="flex justify-center p-16"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>;
 
@@ -73,7 +95,7 @@ const Heatmaps: React.FC = () => {
         <>
           <div className="flex flex-wrap items-center gap-3">
             <Label htmlFor="hm-project" className="text-sm">Project</Label>
-            <Select value={selected} onValueChange={setSelected}>
+            <Select value={selected} onValueChange={(key) => setParams({ project: key })}>
               <SelectTrigger id="hm-project" className="w-72"><SelectValue placeholder="Choose a project" /></SelectTrigger>
               <SelectContent>{projects.map((p) => <SelectItem key={p.key} value={p.key}>{p.name}</SelectItem>)}</SelectContent>
             </Select>
@@ -82,12 +104,48 @@ const Heatmaps: React.FC = () => {
               ? <Badge variant="secondary" className="gap-1"><ShieldCheck className="h-3 w-3" />{project.allowed_origins.length} allowed site{project.allowed_origins.length === 1 ? "" : "s"}</Badge>
               : <Badge variant="outline" className="gap-1 border-amber-500 text-amber-700"><ShieldAlert className="h-3 w-3" />Open: any site can send data</Badge>)}
           </div>
-          {project && <HeatmapView key={project.key} projectKey={project.key} snapshotsEnabled={project.snapshots} />}
+          {project && (
+            <Tabs value={tab} onValueChange={(v) => update({ tab: v === "tests" ? "tests" : null })}>
+              <TabsList aria-label="Section"><TabsTrigger value="heatmaps">Heatmaps</TabsTrigger><TabsTrigger value="tests">Tests</TabsTrigger></TabsList>
+            </Tabs>
+          )}
+          {project && tab === "heatmaps" && (
+            <HeatmapView key={project.key} projectKey={project.key} snapshotsEnabled={project.snapshots} tests={tests} isManager={isUXSC} onTestsChanged={loadTests} />
+          )}
+          {project && tab === "tests" && (
+            <TestsTab tests={tests} isManager={isUXSC} onNewTest={() => setNewTestOpen(true)}
+              onOpen={(t) => update({ tab: null, test: t.id, participant: null, page: null, device: null })}
+              onDelete={setDeleting} />
+          )}
         </>
       )}
 
-      <CreateProjectDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={(key) => { setCreateOpen(false); load(key).then(() => setCodeOpen(true)); }} />
-      {project && <TrackingCodeDialog key={project.key} project={project} open={codeOpen} onOpenChange={setCodeOpen} onSaved={() => load(project.key)} />}
+      <CreateProjectDialog open={createOpen} onOpenChange={setCreateOpen}
+        onCreated={(key) => { setCreateOpen(false); load().then(() => { setParams({ project: key }); setCodeOpen(true); }); }} />
+      {project && <TrackingCodeDialog key={project.key} project={project} open={codeOpen} onOpenChange={setCodeOpen} onSaved={() => load()} />}
+      {project && (
+        <NewTestDialog open={newTestOpen} onOpenChange={setNewTestOpen} projectKey={project.key}
+          onCreated={async (id, origin) => {
+            // A restricted project must accept visits from the prototype it was just asked to test.
+            if (project.allowed_origins && !project.allowed_origins.includes(origin)) {
+              const { error } = await supabase.from("hm_projects").update({ allowed_origins: [...project.allowed_origins, origin] }).eq("key", project.key);
+              if (error) toast.error(`Couldn't add ${origin} to the allowed sites. Add it in Get tracking code, or its visits will be ignored.`);
+              else { toast.success(`Added ${origin} to the allowed sites`); load(); }
+            }
+            loadTests(); setLinkFor(id);
+          }} />
+      )}
+      {project && <TestLinkDialog open={!!linkFor} onOpenChange={(o) => !o && setLinkFor(null)} testId={linkFor} projectKey={project.key} />}
+      <ConfirmDelete open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}
+        title={`Delete "${deleting?.name}"?`}
+        description="This removes the test, its link, and everything recorded under it: participants, their page visits and their clicks. Ordinary visits to your site are kept. It can't be undone."
+        confirmLabel="Delete test"
+        onConfirm={async () => {
+          try { await hmApi.deleteTest(deleting.id); toast.success("Test deleted"); }
+          catch { toast.error("Couldn't delete the test"); return; }
+          if (params.get("test") === deleting.id) update({ test: null, participant: null, page: null, device: null });
+          loadTests();
+        }} />
     </div>
   );
 };
