@@ -36,6 +36,7 @@ import EmailNotifications from "./pages/EmailNotifications";
 import HelpCentre from "./pages/HelpCentre";
 import SubmitFeedback from "./pages/SubmitFeedback";
 import AdminFeedback from "./pages/AdminFeedback";
+import Heatmaps from "./pages/Heatmaps";
 
 import { Toaster } from "./components/ui/toaster";
 import { Toaster as SonnerToaster } from "sonner";
@@ -108,6 +109,7 @@ const App = () => {
             <Route path="/help-centre" element={<ProtectedRoute><AppLayout><HelpCentre /></AppLayout></ProtectedRoute>} />
             <Route path="/submit-feedback" element={<ProtectedRoute><AppLayout><SubmitFeedback /></AppLayout></ProtectedRoute>} />
             <Route path="/admin-feedback" element={<ProtectedRoute><AppLayout><AdminFeedback /></AppLayout></ProtectedRoute>} />
+            <Route path="/heatmaps" element={<ProtectedRoute><AppLayout><Heatmaps /></AppLayout></ProtectedRoute>} />
             <Route path="/app-analytics" element={<ProtectedRoute><AppLayout><AppAnalytics /></AppLayout></ProtectedRoute>} />
             <Route path="*" element={<ProtectedRoute><AppLayout><NotFound /></AppLayout></ProtectedRoute>} />
           </Routes>

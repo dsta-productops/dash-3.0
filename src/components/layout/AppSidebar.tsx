@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart2, Home, LayoutGrid, ClipboardList, HeartPulse, Database,
   Plus, ChevronDown, FileText, FolderOpen, Building2, Users, HelpCircle, Bell,
-  MessageSquarePlus, LogOut, BookOpen, ClipboardCheck, Mail, Briefcase, MessageSquare, Activity,
+  MessageSquarePlus, LogOut, BookOpen, ClipboardCheck, Mail, Briefcase, MessageSquare, Activity, Flame,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
@@ -430,6 +430,20 @@ export function AppSidebar() {
                 </SidebarMenuButton>
               </SidebarMenuItem>
               )}
+
+              {/* Heatmaps */}
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  asChild
+                  isActive={isActive("/heatmaps")}
+                  tooltip="Heatmaps"
+                >
+                  <Link to="/heatmaps">
+                    <Flame className="h-4 w-4" />
+                    <span>Heatmaps</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
 
               {/* App Analytics (Superadmin only) */}
               {isSuperAdmin && (

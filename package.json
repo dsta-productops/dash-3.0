@@ -4,11 +4,12 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "build:dev": "vite build --mode development",
+    "dev": "npm run build:tracker && vite",
+    "build": "npm run build:tracker && vite build",
+    "build:dev": "npm run build:tracker && vite build --mode development",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:tracker": "esbuild src/heatmap/tracker.ts --bundle --minify --format=iife --outfile=public/t.js"
   },
   "dependencies": {
     "@hello-pangea/dnd": "^18.0.1",
@@ -95,6 +96,7 @@
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react-swc": "^3.5.0",
     "autoprefixer": "^10.4.20",
+    "esbuild": "^0.21.5",
     "eslint": "^9.9.0",
     "eslint-plugin-react-hooks": "^5.1.0-rc.0",
     "eslint-plugin-react-refresh": "^0.4.9",

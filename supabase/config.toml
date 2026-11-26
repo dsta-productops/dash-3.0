@@ -53,3 +53,6 @@ verify_jwt = false
 
 [functions.send-pulse-slack-format-email]
 verify_jwt = false
+
+[functions.hm-collect]
+verify_jwt = false
