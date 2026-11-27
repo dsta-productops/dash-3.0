@@ -10,6 +10,8 @@ export type TaskResult = "direct" | "indirect" | "failed" | "incomplete";
 export type TestSummary = {
   id: string; name: string; url: string; task: string; createdAt: string;
   goal: string | null; // success page, if the test defines one
+  goalComponent: string | null; // success component (by name), if the test defines one
+  expected: string[]; // expected route
   participants: number; done: number; gaveUp: number;
   succeeded: number; // reached the success page (or, without one, pressed "I'm done")
   attempted: number; // participants who have either succeeded or failed
@@ -17,11 +19,14 @@ export type TestSummary = {
 };
 export type TestResults = {
   goal: string | null;
+  goalComponent: string | null;
   expected: string[];
   participants: { label: string; outcome: "done" | "gave_up" | null; result: TaskResult | null; timeMs: number | null; pages: number }[];
   summary: { attempted: number; succeeded: number; direct: number; indirect: number; failed: number; medianMs: number | null };
   pages: { path: string; visitors: number; medianMs: number | null }[];
 };
+export type ComponentUse = { page: string; name: string | null; kind: string; selector: string | null; clicks: number; participants: number };
+export type TestComponents = { participants: number; components: ComponentUse[] }; // participants = how many clicked any component
 export type Participant = { label: string; outcome: "done" | "gave_up" | null; consentedAt: string; finishedAt: string | null };
 export type PublicTest = { id: string; name: string; task: string; note: string | null };
 /** Limits the heatmap to one usability test, or one participant of it. */
@@ -59,22 +64,29 @@ export const hmApi = {
   // usability tests
   tests: (key: string) => rpc<TestSummary[]>("hm_tests", { _key: key }),
   testResults: (testId: string) => rpc<TestResults>("hm_test_results", { _test: testId }),
+  /** Components (buttons, links, fields...) participants clicked, per page. Limited to one participant if given. */
+  testComponents: (testId: string, participant?: string) => rpc<TestComponents>("hm_test_components", { _test: testId, _participant: participant ?? null }),
   participants: (testId: string) => rpc<Participant[]>("hm_test_participants", { _test: testId }),
   deleteParticipant: (testId: string, label: string) => rpc<boolean>("hm_delete_participant", { _test: testId, _label: label }),
   /** Managers only (row-level security). Deleting a test also deletes its participants, page visits and recorded clicks. */
   createTest: async (key: string, t: NewTest): Promise<string> => {
     const { data, error } = await supabase.from("hm_tests")
-      .insert({ project_key: key, name: t.name, prototype_url: t.prototype_url, task: t.task, note: t.note, goal_path: t.goal_path, expected_paths: t.expected_paths })
+      .insert({ project_key: key, name: t.name, prototype_url: t.prototype_url, task: t.task, note: t.note, goal_path: t.goal_path, goal_component: t.goal_component, expected_paths: t.expected_paths })
       .select("id").single();
     if (error) throw new Error(error.message);
     return data.id;
   },
+  /** Managers only. Changes what counts as success; the test, its link and recordings stay, and everyone is re-scored. */
+  setTestGoal: (testId: string, g: Pick<NewTest, "goal_path" | "goal_component" | "expected_paths">) =>
+    rpc<boolean>("hm_set_test_goal", { _test: testId, _goal_path: g.goal_path, _goal_component: g.goal_component, _expected: g.expected_paths }),
+  /** Component names recorded in this project, most clicked first (suggestions for a test's success component). */
+  projectComponents: (key: string) => rpc<{ name: string; kind: string; clicks: number }[]>("hm_project_components", { _key: key }),
   deleteTest: async (testId: string) => {
     const { error } = await supabase.from("hm_tests").delete().eq("id", testId);
     if (error) throw new Error(error.message);
   },
 };
-export type NewTest = { name: string; prototype_url: string; task: string; note: string | null; goal_path: string | null; expected_paths: string[] };
+export type NewTest = { name: string; prototype_url: string; task: string; note: string | null; goal_path: string | null; goal_component: string | null; expected_paths: string[] };
 
 // ---- the participant's side: no sign-in, so these call the public hm-test function directly ----
 export class HttpError extends Error {

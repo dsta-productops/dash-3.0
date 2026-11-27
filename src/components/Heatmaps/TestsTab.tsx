@@ -1,6 +1,6 @@
 // @ts-nocheck
 import React, { useState } from "react";
-import { Check, Copy, FlaskConical, Trash2 } from "lucide-react";
+import { Check, Copy, FlaskConical, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -15,10 +15,11 @@ type Props = {
   onNewTest: () => void;
   onOpen: (test: TestSummary) => void;
   onDelete: (test: TestSummary) => void;
+  onEdit: (test: TestSummary) => void;
 };
 
 /** Usability tests of the project: send participants a link; they get a task, you get their heatmap and task results. */
-export function TestsTab({ tests, isManager, onNewTest, onOpen, onDelete }: Props) {
+export function TestsTab({ tests, isManager, onNewTest, onOpen, onDelete, onEdit }: Props) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   async function copy(id: string) {
     try {
@@ -65,7 +66,7 @@ export function TestsTab({ tests, isManager, onNewTest, onOpen, onDelete }: Prop
                   <TableCell>
                     {t.attempted === 0 ? <span className="text-muted-foreground">–</span> : (
                       <>{t.succeeded} of {t.attempted} <span className="text-muted-foreground">({Math.round((t.succeeded / t.attempted) * 100)}%)</span>
-                        {!t.goal && <div className="text-xs text-muted-foreground">said they finished</div>}</>
+                        {!t.goal && !t.goalComponent && <div className="text-xs text-muted-foreground">said they finished</div>}</>
                     )}
                   </TableCell>
                   <TableCell>{formatDuration(t.medianMs)}</TableCell>
@@ -79,6 +80,9 @@ export function TestsTab({ tests, isManager, onNewTest, onOpen, onDelete }: Prop
                       )}
                       <Button size="sm" variant="outline" onClick={() => onOpen(t)}
                         title={t.participants === 0 ? "Nothing to show yet; results appear once someone starts the task" : undefined}>View results</Button>
+                      {isManager && (
+                        <Button size="sm" variant="outline" onClick={() => onEdit(t)} aria-label={`Edit success for ${t.name}`}><Pencil className="mr-1 h-3.5 w-3.5" />Edit success</Button>
+                      )}
                       {isManager && (
                         <Button size="sm" variant="ghost" onClick={() => onDelete(t)} aria-label={`Delete test ${t.name}`}><Trash2 className="mr-1 h-3.5 w-3.5" />Delete</Button>
                       )}

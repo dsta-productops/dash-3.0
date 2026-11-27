@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DEVICES, hmApi, type Device, type HeatmapData, type PageRow, type Participant, type Snapshot, type TestSummary } from "@/heatmap/api";
 import { HeatmapStage } from "./HeatmapStage";
+import { ComponentsCard } from "./ComponentsCard";
 import { ResultsCard } from "./ResultsCard";
 import { ConfirmDelete } from "./TestDialogs";
 
@@ -229,6 +230,7 @@ export function HeatmapView({ projectKey, snapshotsEnabled, tests, isManager, on
       </div>
 
       {testId && <ResultsCard testId={testId} reload={nonce} />}
+      {testId && <ComponentsCard testId={testId} participant={participant || undefined} total={participants.length} reload={nonce} />}
       {body}
 
       <ConfirmDelete open={confirmParticipant} onOpenChange={setConfirmParticipant}

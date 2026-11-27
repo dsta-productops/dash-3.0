@@ -9,12 +9,36 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { hmApi } from "@/heatmap/api";
-import { validateTest, type TestErrors } from "@/heatmap/testForm";
+import { hmApi, type TestSummary } from "@/heatmap/api";
+import { validateGoal, validateTest, type TestErrors } from "@/heatmap/testForm";
 
 export const testLink = (id: string) => `${window.location.origin}/t/${id}`;
 
-const EMPTY = { name: "", url: "", task: "", note: "", goal: "", expected: "" };
+const COMPONENT_HELP = "Success when the participant clicks a button or link with this name (its data-hm-label or aria-label in your prototype). Reaching the success page also counts, if you set one. Run the test yourself once and the names you click appear as suggestions.";
+
+/** Component names this project has recorded, for suggestions. Empty until someone has clicked something that has a name. */
+function useComponentNames(projectKey: string, open: boolean) {
+  const [names, setNames] = useState<{ name: string; kind: string; clicks: number }[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    hmApi.projectComponents(projectKey).then((r) => live && setNames(r)).catch(() => live && setNames([]));
+    return () => { live = false; };
+  }, [open, projectKey]);
+  return names;
+}
+
+/** A text box that suggests recorded component names but accepts anything typed. */
+function ComponentInput({ id, value, onChange, names, invalid }) {
+  return (
+    <>
+      <Input id={id} value={value} onChange={onChange} list={`${id}-list`} placeholder="Place order" autoComplete="off" aria-invalid={invalid} />
+      <datalist id={`${id}-list`}>{names.map((c) => <option key={c.name} value={c.name}>{`${c.kind}, ${c.clicks} click${c.clicks === 1 ? "" : "s"}`}</option>)}</datalist>
+    </>
+  );
+}
+
+const EMPTY = { name: "", url: "", task: "", note: "", goal: "", goalComponent: "", expected: "" };
 
 /** Creates a test. onCreated gets the new id and the prototype's origin (so a restricted project can accept its visits). */
 export function NewTestDialog({ open, onOpenChange, projectKey, onCreated }) {
@@ -22,6 +46,7 @@ export function NewTestDialog({ open, onOpenChange, projectKey, onCreated }) {
   const [errors, setErrors] = useState<TestErrors>({});
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const names = useComponentNames(projectKey, open);
   useEffect(() => { if (open) { setForm(EMPTY); setErrors({}); setFailed(false); } }, [open]);
 
   const set = (k: keyof typeof EMPTY) => (e) => { setForm((f) => ({ ...f, [k]: e.target.value })); setErrors((cur) => ({ ...cur, [k]: undefined })); };
@@ -59,13 +84,67 @@ export function NewTestDialog({ open, onOpenChange, projectKey, onCreated }) {
           {field("name", "Test name", <Input id="hm-t-name" value={form.name} onChange={set("name")} placeholder="Checkout flow, round 2" aria-invalid={!!errors.name} />)}
           {field("url", "Prototype link", <Input id="hm-t-url" value={form.url} onChange={set("url")} placeholder="https://prototype.example.com" aria-invalid={!!errors.url} />, "The page participants should land on. It must have your tracking code installed.")}
           {field("task", "Task for participants", <Textarea id="hm-t-task" rows={3} value={form.task} onChange={set("task")} placeholder="Find a pair of running shoes and add them to your basket." aria-invalid={!!errors.task} />)}
-          {field("goal", "Success page (optional)", <Input id="hm-t-goal" value={form.goal} onChange={set("goal")} placeholder="/checkout/thanks" aria-invalid={!!errors.goal} />, "The page path that means the task worked. * is a wildcard. Without it, success is only whether the participant presses \"I'm done\".")}
+          {field("goal", "Success page (optional)", <Input id="hm-t-goal" value={form.goal} onChange={set("goal")} placeholder="/checkout/thanks" aria-invalid={!!errors.goal} />, "The page path that means the task worked. * is a wildcard. Without a success page or component, success is only whether the participant presses \"I'm done\".")}
+          {field("goalComponent", "Success component (optional)", <ComponentInput id="hm-t-goalComponent" value={form.goalComponent} onChange={set("goalComponent")} names={names} invalid={!!errors.goalComponent} />, COMPONENT_HELP)}
           {field("expected", "Expected route (optional)", <Textarea id="hm-t-expected" rows={3} value={form.expected} onChange={set("expected")} placeholder={"/products\n/cart"} aria-invalid={!!errors.expected} />, "One page path per line. Reaching the success page while only visiting these pages is a direct success; going through others is indirect.")}
           {field("note", "Note to participants (optional)", <Textarea id="hm-t-note" rows={2} value={form.note} onChange={set("note")} placeholder="This is an early prototype, so some links won't work." aria-invalid={!!errors.note} />)}
           {failed && <Alert variant="destructive"><AlertTitle>Couldn't create the test</AlertTitle><AlertDescription>Check your connection and try again.</AlertDescription></Alert>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
             <Button type="submit" disabled={busy}>{busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Create test</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Change what counts as success on an existing test. The test, its link and its recordings stay; results are re-scored. */
+export function EditGoalDialog({ open, onOpenChange, test, projectKey, onSaved }: { open: boolean; onOpenChange: (o: boolean) => void; test: TestSummary | null; projectKey: string; onSaved: () => void }) {
+  const [form, setForm] = useState({ goal: "", goalComponent: "", expected: "" });
+  const [errors, setErrors] = useState<TestErrors>({});
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const names = useComponentNames(projectKey, open);
+  useEffect(() => {
+    if (open && test) { setForm({ goal: test.goal ?? "", goalComponent: test.goalComponent ?? "", expected: (test.expected ?? []).join("\n") }); setErrors({}); setFailed(false); }
+  }, [open, test]);
+  const set = (k: keyof typeof form) => (e) => { setForm((f) => ({ ...f, [k]: e.target.value })); setErrors((cur) => ({ ...cur, [k]: undefined })); };
+
+  async function submit(e) {
+    e.preventDefault();
+    const r = validateGoal(form);
+    if ("errors" in r) return setErrors(r.errors);
+    setBusy(true); setFailed(false);
+    try { await hmApi.setTestGoal(test.id, r.value); onOpenChange(false); toast.success("Success criteria updated"); onSaved(); }
+    catch { setFailed(true); }
+    finally { setBusy(false); }
+  }
+
+  const field = (k: keyof TestErrors, label: string, control, help?: string) => (
+    <div className="space-y-1.5">
+      <Label htmlFor={`hm-e-${k}`}>{label}</Label>
+      {control}
+      {help && !errors[k] && <p className="text-xs text-muted-foreground">{help}</p>}
+      {errors[k] && <p role="alert" className="text-xs text-red-700">{errors[k]}</p>}
+    </div>
+  );
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[88vh] max-w-xl overflow-y-auto">
+        <form onSubmit={submit} noValidate className="grid gap-4">
+          <DialogHeader>
+            <DialogTitle>Edit success for "{test?.name}"</DialogTitle>
+            <DialogDescription>The link and everything recorded stay as they are. Results are worked out again with the new rules, so numbers for people who already took the test can change.</DialogDescription>
+          </DialogHeader>
+          {field("goal", "Success page (optional)", <Input id="hm-e-goal" value={form.goal} onChange={set("goal")} placeholder="/checkout/thanks" aria-invalid={!!errors.goal} />, "The page path that means the task worked. * is a wildcard.")}
+          {field("goalComponent", "Success component (optional)", <ComponentInput id="hm-e-goalComponent" value={form.goalComponent} onChange={set("goalComponent")} names={names} invalid={!!errors.goalComponent} />, COMPONENT_HELP)}
+          {field("expected", "Expected route (optional)", <Textarea id="hm-e-expected" rows={3} value={form.expected} onChange={set("expected")} placeholder={"/products\n/cart"} aria-invalid={!!errors.expected} />, "One page path per line. Needs a success page.")}
+          {failed && <Alert variant="destructive"><AlertTitle>Couldn't save</AlertTitle><AlertDescription>Check your connection and try again. Only managers can change a test.</AlertDescription></Alert>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="submit" disabled={busy}>{busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Save</Button>
           </DialogFooter>
         </form>
       </DialogContent>

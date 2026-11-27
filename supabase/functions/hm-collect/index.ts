@@ -10,6 +10,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A time reported by a browser, trusted only if it's within a day of the server's clock. */
 const clientTime = (v: unknown, now: number) => (typeof v === "number" && Number.isFinite(v) && Math.abs(v - now) < 86_400_000 ? Math.round(v) : now);
 
+/** Free text from a browser: control characters out, emails and long numbers masked, trimmed to `max`. */
+const clean = (v: string, max: number) => v.replace(/[\u0000-\u001f]/g, " ").replace(/[\w.+-]+@[\w-]+\.[\w.-]+|\d{6,}/g, "•••").trim().slice(0, max) || null;
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return reply(204);
   if (req.method !== "POST") return reply(405, { error: "method not allowed" });
@@ -70,6 +73,10 @@ Deno.serve(async (req) => {
       selector: e.sel ? String(e.sel).slice(0, 300) : null,
       interactive: click && (e.ia === 0 || e.ia === 1) ? e.ia === 1 : null,
       rage: click ? e.rg === 1 : null,
+      clicked_at: click && testId ? new Date(clientTime(e.at, now)).toISOString() : null,
+      component: click && typeof e.cn === "string" ? clean(e.cn, 60) : null,
+      component_kind: click && typeof e.ck === "string" ? clean(e.ck, 30) : null,
+      component_sel: click && typeof e.cs === "string" ? e.cs.slice(0, 300) : null,
       label: click && typeof e.lb === "string" ? e.lb.replace(/[\u0000-\u001f]/g, " ").replace(/[\w.+-]+@[\w-]+\.[\w.-]+|\d{6,}/g, "•••").trim().slice(0, 60) || null : null,
     });
   }

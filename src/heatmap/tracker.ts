@@ -19,8 +19,11 @@ type Ev = {
   ia?: 0 | 1; // click: 1 if the target was (inside) something interactive, 0 = misclick
   lb?: string; // click: the nearest data-hm-label (a name the page owner chose)
   rg?: 0 | 1; // click: 1 on the click that completes a rage burst (3 fast clicks in one spot)
+  cn?: string; // click: name of the component clicked (the owner's data-hm-label, else its aria-label)
+  ck?: string; // click: kind of component ("button", "link", "input:checkbox", a role, ...)
+  cs?: string; // click: CSS selector of the component itself (never for form fields)
   depth?: number; // scroll: max % of document reached
-  at?: number; // view: epoch ms the page was shown (test participants only)
+  at?: number; // view / click: epoch ms it happened in this browser (test participants only)
 };
 
 // Anything a visitor would reasonably expect to respond to a click.
@@ -82,6 +85,22 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
       cur = parent;
     }
     return parts.join(">");
+  };
+
+  const mask = (v: string | null | undefined) =>
+    v?.replace(/\p{Cc}/gu, " ").replace(/[\w.+-]+@[\w-]+\.[\w.-]+|\d{6,}/g, "•••").trim().slice(0, 60) || undefined;
+
+  /** The interactive thing a click landed on, so a click on an icon inside a button counts for the button. */
+  const componentOf = (el: Element | null, label: string | undefined) => {
+    const c = el?.closest(INTERACTIVE);
+    if (!c) return {};
+    const tag = c.tagName.toLowerCase();
+    const type = tag === "input" ? (c as HTMLInputElement).type : "";
+    const kind = (c.getAttribute("role") || (tag === "a" ? "link" : type ? `input:${type}` : tag)).slice(0, 30);
+    // Names come from the owner's labelling only (data-hm-label, then aria-label), never from visible text or values.
+    const name = label ?? mask(c.getAttribute("aria-label"));
+    const isField = !!c.closest("input,textarea,select,[contenteditable]");
+    return { cn: name, ck: kind, cs: isField ? undefined : selectorOf(c) };
   };
 
   const flush = () => {
@@ -146,7 +165,7 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
     // Never keep a selector for form fields: ids and names there can contain personal data.
     const isField = !!el?.closest("input,textarea,select,[contenteditable]");
     // Names come only from the page owner's data-hm-label attribute, never from the page text.
-    const lb = el?.closest("[data-hm-label]")?.getAttribute("data-hm-label")?.replace(/[\w.+-]+@[\w-]+\.[\w.-]+|\d{6,}/g, "•••").trim().slice(0, 60);
+    const lb = mask(el?.closest("[data-hm-label]")?.getAttribute("data-hm-label"));
     const [x, y] = posOf(e, el);
     push({
       t: "click", x, y, ts: Date.now() - start,
@@ -154,6 +173,8 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
       lb: lb || undefined,
       ia: el?.closest(INTERACTIVE) ? 1 : 0,
       rg: isRage(x, y) ? 1 : 0,
+      at: testId && pid ? Date.now() : undefined,
+      ...componentOf(el, lb),
     });
   }, true);
 

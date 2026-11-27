@@ -29,12 +29,13 @@ export function ResultsCard({ testId, reload }: { testId: string; reload: number
   if (!data) return <Skeleton className="h-48" aria-busy="true" />;
   if (data.participants.length === 0) return null;
 
-  const { summary: s, goal } = data;
+  const { summary: s, goal: page, goalComponent: comp } = data;
+  const goal = page || comp; // either one is a way to succeed
   const hasRoute = data.expected.length > 0;
   const rate = s.attempted > 0 ? `${Math.round((s.succeeded / s.attempted) * 100)}%` : "–";
   const hint = goal
-    ? hasRoute ? `${s.direct} direct, ${s.indirect} indirect, ${s.failed} failed` : `${s.succeeded} reached ${goal}, ${s.failed} didn't`
-    : `${s.succeeded} of ${s.attempted} said they finished. Add a success page to measure it.`;
+    ? hasRoute ? `${s.direct} direct, ${s.indirect} indirect, ${s.failed} failed` : `${s.succeeded} succeeded, ${s.failed} didn't`
+    : `${s.succeeded} of ${s.attempted} said they finished. Add a success page or component to measure it.`;
   const waiting = data.participants.length - s.attempted;
 
   return (
@@ -43,8 +44,8 @@ export function ResultsCard({ testId, reload }: { testId: string; reload: number
         <CardTitle className="text-base">Task results</CardTitle>
         <CardDescription>
           {goal
-            ? <>Success means reaching <span className="font-mono">{goal}</span>{hasRoute ? ". Direct means they only visited the expected route." : "."}</>
-            : "This test has no success page, so success is whether the participant said they finished."}
+            ? <>Success means {page && <>reaching <span className="font-mono">{page}</span></>}{page && comp && " or "}{comp && <>clicking <span className="font-mono">{comp}</span></>}{hasRoute ? ". Direct means they only visited the expected route." : "."}</>
+            : "This test has no success page or component, so success is whether the participant said they finished."}
         </CardDescription>
       </CardHeader>
       <CardContent>

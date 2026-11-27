@@ -17,7 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { HeatmapView } from "@/components/Heatmaps/HeatmapView";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TestsTab } from "@/components/Heatmaps/TestsTab";
-import { ConfirmDelete, NewTestDialog, TestLinkDialog } from "@/components/Heatmaps/TestDialogs";
+import { ConfirmDelete, EditGoalDialog, NewTestDialog, TestLinkDialog } from "@/components/Heatmaps/TestDialogs";
 import { hmApi, type TestSummary } from "@/heatmap/api";
 
 type HmProject = { key: string; name: string; project_id: string | null; allowed_origins: string[] | null; snapshots: boolean; created_at: string };
@@ -49,6 +49,7 @@ const Heatmaps: React.FC = () => {
   const [newTestOpen, setNewTestOpen] = useState(false);
   const [linkFor, setLinkFor] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<TestSummary | null>(null);
+  const [editing, setEditing] = useState<TestSummary | null>(null);
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.from("hm_projects").select("key,name,project_id,allowed_origins,snapshots,created_at").order("created_at", { ascending: false });
@@ -115,7 +116,7 @@ const Heatmaps: React.FC = () => {
           {project && tab === "tests" && (
             <TestsTab tests={tests} isManager={isUXSC} onNewTest={() => setNewTestOpen(true)}
               onOpen={(t) => update({ tab: null, test: t.id, participant: null, page: null, device: null })}
-              onDelete={setDeleting} />
+              onDelete={setDeleting} onEdit={setEditing} />
           )}
         </>
       )}
@@ -135,6 +136,7 @@ const Heatmaps: React.FC = () => {
             loadTests(); setLinkFor(id);
           }} />
       )}
+      {project && <EditGoalDialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)} test={editing} projectKey={project.key} onSaved={loadTests} />}
       {project && <TestLinkDialog open={!!linkFor} onOpenChange={(o) => !o && setLinkFor(null)} testId={linkFor} projectKey={project.key} />}
       <ConfirmDelete open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}
         title={`Delete "${deleting?.name}"?`}
