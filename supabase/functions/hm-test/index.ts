@@ -4,6 +4,8 @@
 //   POST { action: "join", id, label? }                       -> { pid, url }   consent given: registers the participant and
 //                                                                 returns the prototype address, tagged for the tracker
 //   POST { action: "complete", id, pid, outcome, at? }        -> 204   "I'm done" / "I can't do this" ("done" | "gave_up")
+//   POST { action: "pick", id, token, name?, selector?, page?, label? } -> 204   the test owner picked the success target on the
+//                                                                 prototype (token comes from a manager's pick link; 15 min, one use)
 // Never returns the project key. Counts against the project's per-minute budget; a test holds at most 1000 participants.
 import { clampInt, db, reply, takeBudget } from "../_shared/site.ts";
 
@@ -25,15 +27,25 @@ Deno.serve(async (req) => {
   }
   if (typeof b?.id !== "string" || !UUID.test(b.id)) return reply(404, { error: "not found" });
   const action = post ? b.action : "info";
-  if (!["info", "join", "complete"].includes(action)) return reply(400, { error: "bad request" });
+  if (!["info", "join", "complete", "pick"].includes(action)) return reply(400, { error: "bad request" });
 
   const { data: test } = await db
     .from("hm_tests").select("id, project_key, name, task, note, prototype_url").eq("id", b.id).maybeSingle();
   if (!test) return reply(404, { error: "not found" });
 
-  const ok = await takeBudget(test.project_key, action === "join" ? 50 : action === "complete" ? 10 : 2);
+  const ok = await takeBudget(test.project_key, action === "join" ? 50 : action === "complete" || action === "pick" ? 10 : 2);
   if (ok === null) return reply(500, { error: "unavailable" });
   if (!ok) return reply(429, { error: "too many requests" });
+
+  if (action === "pick") {
+    const s = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\p{Cc}/gu, " ").trim().slice(0, max) : null);
+    if (typeof b.token !== "string" || b.token.length < 16 || b.token.length > 100) return reply(400, { error: "bad request" });
+    const { data: saved, error } = await db.rpc("hm_finish_pick", {
+      _test: test.id, _token: b.token, _name: s(b.name, 60), _selector: s(b.selector, 300), _page: s(b.page, 200), _label: s(b.label, 60),
+    });
+    if (error) return reply(500, { error: "unavailable" });
+    return saved ? reply(204) : reply(409, { error: "this pick link has expired or was already used" });
+  }
 
   if (action === "info") return reply(200, { id: test.id, name: test.name, task: test.task, note: test.note });
 

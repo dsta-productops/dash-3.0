@@ -9,12 +9,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { hmApi, type TestSummary } from "@/heatmap/api";
+import { hmApi, pickLink, type TestSummary } from "@/heatmap/api";
 import { validateGoal, validateTest, type TestErrors } from "@/heatmap/testForm";
 
 export const testLink = (id: string) => `${window.location.origin}/t/${id}`;
 
-const COMPONENT_HELP = "Success when the participant clicks a button or link with this name (its data-hm-label or aria-label in your prototype). Reaching the success page also counts, if you set one. Run the test yourself once and the names you click appear as suggestions.";
+const COMPONENT_HELP = "Success when the participant clicks a button or link with this name (its data-hm-label or aria-label in your prototype). Reaching the success page also counts, if you set one. You can also create the test first, then use Edit success → Pick on the prototype to click the button instead of typing its name.";
 
 /** Component names this project has recorded, for suggestions. Empty until someone has clicked something that has a name. */
 function useComponentNames(projectKey: string, open: boolean) {
@@ -105,10 +105,37 @@ export function EditGoalDialog({ open, onOpenChange, test, projectKey, onSaved }
   const [errors, setErrors] = useState<TestErrors>({});
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [clearPick, setClearPick] = useState(false);
+  const [pick, setPick] = useState<{ link: string } | null>(null); // a pick link is out and we're waiting for the click
+  const [pickBusy, setPickBusy] = useState(false);
   const names = useComponentNames(projectKey, open);
+  const pickedLabel = !clearPick && test?.goalPick ? test.goalPick : null;
   useEffect(() => {
-    if (open && test) { setForm({ goal: test.goal ?? "", goalComponent: test.goalComponent ?? "", expected: (test.expected ?? []).join("\n") }); setErrors({}); setFailed(false); }
-  }, [open, test]);
+    if (open && test) { setForm({ goal: test.goal ?? "", goalComponent: test.goalComponent ?? "", expected: (test.expected ?? []).join("\n") }); setErrors({}); setFailed(false); setClearPick(false); }
+  }, [open, test?.id, test?.goal, test?.goalComponent, test?.goalPick?.label]);
+  useEffect(() => { if (!open) setPick(null); }, [open]);
+
+  // Wait for the owner to click the target on the prototype: the test's target changes when they do.
+  useEffect(() => {
+    if (!pick || !test) return;
+    const before = JSON.stringify([test.goalComponent, test.goalPick]);
+    let live = true;
+    const id = setInterval(async () => {
+      try {
+        const now = (await hmApi.tests(projectKey)).find((t) => t.id === test.id);
+        if (live && now && JSON.stringify([now.goalComponent, now.goalPick]) !== before) { setPick(null); toast.success("Target set"); onSaved(); }
+      } catch { /* keep waiting */ }
+    }, 2500);
+    const stop = setTimeout(() => live && setPick(null), 15 * 60 * 1000); // the link expires after 15 minutes
+    return () => { live = false; clearInterval(id); clearTimeout(stop); };
+  }, [pick, test, projectKey]);
+
+  async function startPick() {
+    setPickBusy(true);
+    try { setPick({ link: pickLink(test.url, test.id, await hmApi.startPick(test.id)) }); }
+    catch { toast.error("Couldn't start picking. Only managers can set a test's target."); }
+    finally { setPickBusy(false); }
+  }
   const set = (k: keyof typeof form) => (e) => { setForm((f) => ({ ...f, [k]: e.target.value })); setErrors((cur) => ({ ...cur, [k]: undefined })); };
 
   async function submit(e) {
@@ -116,7 +143,7 @@ export function EditGoalDialog({ open, onOpenChange, test, projectKey, onSaved }
     const r = validateGoal(form);
     if ("errors" in r) return setErrors(r.errors);
     setBusy(true); setFailed(false);
-    try { await hmApi.setTestGoal(test.id, r.value); onOpenChange(false); toast.success("Success criteria updated"); onSaved(); }
+    try { await hmApi.setTestGoal(test.id, r.value, clearPick || !!r.value.goal_component); onOpenChange(false); toast.success("Success criteria updated"); onSaved(); }
     catch { setFailed(true); }
     finally { setBusy(false); }
   }
@@ -140,6 +167,25 @@ export function EditGoalDialog({ open, onOpenChange, test, projectKey, onSaved }
           </DialogHeader>
           {field("goal", "Success page (optional)", <Input id="hm-e-goal" value={form.goal} onChange={set("goal")} placeholder="/checkout/thanks" aria-invalid={!!errors.goal} />, "The page path that means the task worked. * is a wildcard.")}
           {field("goalComponent", "Success component (optional)", <ComponentInput id="hm-e-goalComponent" value={form.goalComponent} onChange={set("goalComponent")} names={names} invalid={!!errors.goalComponent} />, COMPONENT_HELP)}
+          <div className="space-y-2 rounded-md border p-3">
+            <div className="text-sm font-medium">Or pick it on the prototype</div>
+            {pickedLabel && (
+              <p className="text-sm">Picked: <strong>“{pickedLabel.label}”</strong> on <span className="font-mono">{pickedLabel.page}</span>{" "}
+                <button type="button" className="underline" onClick={() => setClearPick(true)}>Clear</button></p>
+            )}
+            {!pick ? (
+              <>
+                <p className="text-xs text-muted-foreground">Open your prototype, go to the page with the button, and click it. No need to edit the prototype. A name typed above takes priority.</p>
+                <Button type="button" variant="outline" size="sm" onClick={startPick} disabled={pickBusy}>{pickBusy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Pick on the prototype</Button>
+              </>
+            ) : (
+              <div role="status" className="space-y-2 text-sm">
+                <p><Loader2 className="mr-1 inline h-4 w-4 animate-spin" />Waiting for you to pick a target… The link works for 15 minutes.</p>
+                <a href={pick.link} target="_blank" rel="noreferrer" className="inline-block rounded-md border px-3 py-1.5 font-medium hover:bg-muted">Open the prototype</a>
+                <p className="text-xs text-muted-foreground">The prototype needs the tracking code installed. A banner appears on the page; press "Pick a target".</p>
+              </div>
+            )}
+          </div>
           {field("expected", "Expected route (optional)", <Textarea id="hm-e-expected" rows={3} value={form.expected} onChange={set("expected")} placeholder={"/products\n/cart"} aria-invalid={!!errors.expected} />, "One page path per line. Needs a success page.")}
           {failed && <Alert variant="destructive"><AlertTitle>Couldn't save</AlertTitle><AlertDescription>Check your connection and try again. Only managers can change a test.</AlertDescription></Alert>}
           <DialogFooter>

@@ -136,7 +136,7 @@ const Heatmaps: React.FC = () => {
             loadTests(); setLinkFor(id);
           }} />
       )}
-      {project && <EditGoalDialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)} test={editing} projectKey={project.key} onSaved={loadTests} />}
+      {project && <EditGoalDialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)} test={tests?.find((t) => t.id === editing?.id) ?? editing} projectKey={project.key} onSaved={loadTests} />}
       {project && <TestLinkDialog open={!!linkFor} onOpenChange={(o) => !o && setLinkFor(null)} testId={linkFor} projectKey={project.key} />}
       <ConfirmDelete open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}
         title={`Delete "${deleting?.name}"?`}

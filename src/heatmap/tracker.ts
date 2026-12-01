@@ -6,6 +6,8 @@
 // Usability tests: a participant link opens the prototype with ?hm_t=<test>&hm_p=<participant>. The tracker remembers
 // them for the tab, removes them from the address, tags that visit's events, records the pages reached, and shows a
 // small task bar with "I'm done" / "I can't do this". Pressing either stops recording.
+// Picking a success target: a manager's pick link adds ?hm_pick=<token>&hm_pt=<test>. The tracker then records nothing,
+// shows a banner, lets the owner click the button participants should reach, and sends it to hm-test.
 // Built by `npm run build:tracker` into public/t.js.
 
 import { redactUrl } from "../../supabase/functions/_shared/redact.ts";
@@ -49,6 +51,7 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
   // tab (sessionStorage), then clean the URL so the prototype never sees our parameters.
   let testId: string | null = null;
   let pid: string | null = null;
+  let pickToken: string | null = null, pickTest: string | null = null; // set only when the test owner is picking a target
   try {
     const qs = new URLSearchParams(location.search);
     const t = qs.get("hm_t"), p = qs.get("hm_p");
@@ -61,8 +64,21 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
       const rest = qs.toString();
       history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
     }
+    const pk = qs.get("hm_pick"), pt = qs.get("hm_pt");
+    if (pk && pt) {
+      sessionStorage.setItem("hm_pick", pk);
+      sessionStorage.setItem("hm_pick_t", pt);
+      const q2 = new URLSearchParams(location.search);
+      q2.delete("hm_pick");
+      q2.delete("hm_pt");
+      const rest2 = q2.toString();
+      history.replaceState(history.state, "", location.pathname + (rest2 ? "?" + rest2 : "") + location.hash);
+    }
+    pickToken = sessionStorage.getItem("hm_pick");
+    pickTest = sessionStorage.getItem("hm_pick_t");
+    if (pickToken && pickTest) stopped = true; // the owner setting up a test isn't a participant: record nothing
     if (sessionStorage.getItem("hm_done")) stopped = true;
-    else { testId = sessionStorage.getItem("hm_t"); pid = sessionStorage.getItem("hm_p"); }
+    else if (!(pickToken && pickTest)) { testId = sessionStorage.getItem("hm_t"); pid = sessionStorage.getItem("hm_p"); }
   } catch { /* storage blocked: record as an ordinary visit */ }
 
   const docSize = () => ({
@@ -327,6 +343,118 @@ if (key && endpoint && !navigator.doNotTrack?.startsWith("1")) {
   setInterval(flush, 5000);
   addEventListener("pagehide", finish);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") finish(); });
+
+  // ---- Pick a target: the test owner clicks the button participants should reach. ----
+  if (pickToken && pickTest && testEndpoint) {
+    const token = pickToken, test = pickTest;
+    const host = document.createElement("div");
+    host.setAttribute("data-hm-bar", "");
+    host.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none";
+    const root = host.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>
+      .hl{position:fixed;display:none;box-sizing:border-box;border:2px solid #2563eb;background:rgba(37,99,235,.12);border-radius:4px}
+      .bar{pointer-events:auto;position:fixed;left:50%;top:16px;transform:translateX(-50%);box-sizing:border-box;max-width:min(560px,calc(100vw - 32px));
+        display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px;background:#fff;color:#1a1a2e;border:1px solid #d5d9e4;border-radius:10px;
+        box-shadow:0 6px 24px rgba(0,0,0,.18);font:14px/1.4 system-ui,sans-serif}
+      .msg{flex:1 1 220px} .msg b{display:block;font-size:12px;color:#55607a;margin-bottom:2px}
+      .btns{display:flex;gap:8px}
+      button{font:inherit;font-weight:600;border-radius:8px;padding:8px 14px;cursor:pointer;border:1px solid #1a1a2e;background:#1a1a2e;color:#fff}
+      button.o{background:#fff;color:#1a1a2e;border-color:#b9c0d0}
+      button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+    </style>
+    <div class="hl"></div>
+    <div class="bar" role="region" aria-label="Pick a success target"><div class="msg"><b>Setting the target for your test</b><span id="m"></span></div><div class="btns" id="b"></div></div>`;
+    bar = host;
+    document.documentElement.append(host);
+    const hl = root.querySelector(".hl") as HTMLElement;
+    const msg = root.getElementById("m") as HTMLElement;
+    const btns = root.getElementById("b") as HTMLElement;
+
+    type Picked = { name?: string; kind?: string; selector?: string; label: string; page: string };
+    let mode: "browse" | "pick" | "confirm" | "done" = "browse";
+    let picked: Picked | null = null;
+
+    const setButtons = (items: [string, () => void, boolean?][]) => {
+      btns.replaceChildren();
+      for (const [text, fn, secondary] of items) {
+        const b = document.createElement("button");
+        b.textContent = text;
+        if (secondary) b.className = "o";
+        b.addEventListener("click", fn);
+        btns.append(b);
+      }
+    };
+    const show = () => {
+      hl.style.display = "none";
+      if (mode === "browse") {
+        msg.textContent = "Go to the page with the button, then press Pick a target.";
+        setButtons([["Pick a target", () => { mode = "pick"; show(); }]]);
+      } else if (mode === "pick") {
+        msg.textContent = "Click the button or link participants should reach. Nothing will be triggered. Esc to cancel.";
+        setButtons([["Cancel", () => { mode = "browse"; show(); }, true]]);
+      } else if (mode === "confirm" && picked) {
+        msg.textContent = `You picked “${picked.label}”${picked.kind ? ` (${picked.kind})` : ""}.`;
+        setButtons([["Use this", save], ["Pick again", () => { mode = "pick"; show(); }, true]]);
+      } else {
+        setButtons([]);
+      }
+    };
+
+    /** What was clicked, or why it can't be used. */
+    const describe = (el: Element | null): Picked | string => {
+      const c = el?.closest(INTERACTIVE);
+      if (!el || !c) return "That isn't a button or link. Try another.";
+      const lb = mask(el.closest("[data-hm-label]")?.getAttribute("data-hm-label")); // same naming rule as click tracking
+      const comp = componentOf(el, lb);
+      if (!comp.cn && !comp.cs) return "That's a form field with no name, so it can't be matched. Pick another, or add an aria-label to it.";
+      const text = mask(c.textContent?.replace(/\s+/g, " "));
+      let page = "/";
+      try { page = new URL(pageUrl).pathname; } catch { /* keep "/" */ }
+      return { name: comp.cn, kind: comp.ck, selector: comp.cs, label: comp.cn ?? text ?? comp.ck ?? "element", page };
+    };
+
+    const save = async () => {
+      if (!picked) return;
+      msg.textContent = "Saving…";
+      setButtons([]);
+      try {
+        const r = await fetch(testEndpoint, {
+          method: "POST", headers: { "content-type": "text/plain" },
+          body: JSON.stringify({ action: "pick", id: test, token, name: picked.name, selector: picked.selector, page: picked.page, label: picked.label }),
+        });
+        if (r.status === 409) { mode = "done"; show(); msg.textContent = "This pick link has expired. Start again from the dashboard."; return; }
+        if (!r.ok) throw new Error();
+        try { sessionStorage.removeItem("hm_pick"); sessionStorage.removeItem("hm_pick_t"); } catch { /* ignore */ }
+        mode = "done"; show();
+        msg.textContent = `Target saved: “${picked.label}”. You can close this tab and go back to the dashboard.`;
+      } catch {
+        mode = "confirm"; show();
+        msg.textContent = "Couldn't save. Check your connection and try again.";
+      }
+    };
+
+    const hit = (e: Event) => (mode === "pick" && !onBar(e) ? (e.target instanceof Element ? e.target : null) : null);
+    addEventListener("mousemove", (e) => {
+      if (mode !== "pick" || onBar(e)) { if (mode !== "pick") hl.style.display = "none"; return; }
+      const c = e.target instanceof Element ? e.target.closest(INTERACTIVE) : null;
+      if (!c) { hl.style.display = "none"; return; }
+      const r = c.getBoundingClientRect();
+      Object.assign(hl.style, { display: "block", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+    }, true);
+    // While picking, the page must not react: swallow the press, release and click so the button isn't triggered.
+    for (const type of ["pointerdown", "mousedown", "mouseup", "click"]) {
+      addEventListener(type, (e) => {
+        if (mode !== "pick" || onBar(e)) return;
+        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+        if (type !== "click") return;
+        const d = describe(hit(e));
+        if (typeof d === "string") { msg.textContent = d; return; }
+        picked = d; mode = "confirm"; show();
+      }, true);
+    }
+    addEventListener("keydown", (e) => { if (e.key === "Escape" && mode === "pick") { mode = "browse"; show(); } }, true);
+    show();
+  }
 
   // ---- Task bar: shows the participant their task and lets them end it. ----
   if (testId && pid && !stopped && testEndpoint) {

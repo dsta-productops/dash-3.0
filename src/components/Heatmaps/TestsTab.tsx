@@ -1,9 +1,10 @@
 // @ts-nocheck
 import React, { useState } from "react";
-import { Check, Copy, FlaskConical, Pencil, Trash2 } from "lucide-react";
+import { Check, Copy, FlaskConical, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDuration, type TestSummary } from "@/heatmap/api";
@@ -53,38 +54,41 @@ export function TestsTab({ tests, isManager, onNewTest, onOpen, onDelete, onEdit
           <Table>
             <TableHeader><TableRow>
               <TableHead>Test</TableHead><TableHead>Participants</TableHead><TableHead>Success</TableHead><TableHead>Median time</TableHead><TableHead>Gave up</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead>Actions</TableHead>
             </TableRow></TableHeader>
             <TableBody>
               {tests.map((t) => (
                 <TableRow key={t.id}>
                   <TableCell>
                     <button className="font-medium hover:underline" onClick={() => onOpen(t)}>{t.name}</button>
-                    <div className="max-w-md truncate text-xs text-muted-foreground">{t.task}</div>
+                    <div className="max-w-[16rem] truncate text-xs text-muted-foreground">{t.task}</div>
                   </TableCell>
                   <TableCell>{t.participants}</TableCell>
                   <TableCell>
                     {t.attempted === 0 ? <span className="text-muted-foreground">–</span> : (
                       <>{t.succeeded} of {t.attempted} <span className="text-muted-foreground">({Math.round((t.succeeded / t.attempted) * 100)}%)</span>
-                        {!t.goal && !t.goalComponent && <div className="text-xs text-muted-foreground">said they finished</div>}</>
+                        {!t.goal && !t.goalComponent && !t.goalPick && <div className="text-xs text-muted-foreground">said they finished</div>}</>
                     )}
                   </TableCell>
                   <TableCell>{formatDuration(t.medianMs)}</TableCell>
                   <TableCell>{t.gaveUp}</TableCell>
                   <TableCell>
-                    <div className="flex flex-wrap justify-end gap-2">
-                      {isManager && (
-                        <Button size="sm" variant="outline" onClick={() => copy(t.id)} aria-live="polite">
-                          {copiedId === t.id ? <Check className="mr-1 h-3.5 w-3.5" /> : <Copy className="mr-1 h-3.5 w-3.5" />}{copiedId === t.id ? "Copied" : "Copy link"}
-                        </Button>
-                      )}
+                    <div className="flex items-center gap-2 whitespace-nowrap">
                       <Button size="sm" variant="outline" onClick={() => onOpen(t)}
                         title={t.participants === 0 ? "Nothing to show yet; results appear once someone starts the task" : undefined}>View results</Button>
                       {isManager && (
-                        <Button size="sm" variant="outline" onClick={() => onEdit(t)} aria-label={`Edit success for ${t.name}`}><Pencil className="mr-1 h-3.5 w-3.5" />Edit success</Button>
-                      )}
-                      {isManager && (
-                        <Button size="sm" variant="ghost" onClick={() => onDelete(t)} aria-label={`Delete test ${t.name}`}><Trash2 className="mr-1 h-3.5 w-3.5" />Delete</Button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button size="sm" variant="ghost" aria-label={`More actions for ${t.name}`}><MoreHorizontal className="h-4 w-4" /></Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => copy(t.id)}>
+                              {copiedId === t.id ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{copiedId === t.id ? "Copied" : "Copy link"}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => onEdit(t)}><Pencil className="mr-2 h-4 w-4" />Edit success</DropdownMenuItem>
+                            <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => onDelete(t)}><Trash2 className="mr-2 h-4 w-4" />Delete</DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       )}
                     </div>
                   </TableCell>

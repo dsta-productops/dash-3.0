@@ -12,6 +12,7 @@ export type TestSummary = {
   goal: string | null; // success page, if the test defines one
   goalComponent: string | null; // success component (by name), if the test defines one
   expected: string[]; // expected route
+  goalPick: { label: string | null; page: string } | null; // an element picked on the prototype (matched by position on that page)
   participants: number; done: number; gaveUp: number;
   succeeded: number; // reached the success page (or, without one, pressed "I'm done")
   attempted: number; // participants who have either succeeded or failed
@@ -77,8 +78,10 @@ export const hmApi = {
     return data.id;
   },
   /** Managers only. Changes what counts as success; the test, its link and recordings stay, and everyone is re-scored. */
-  setTestGoal: (testId: string, g: Pick<NewTest, "goal_path" | "goal_component" | "expected_paths">) =>
-    rpc<boolean>("hm_set_test_goal", { _test: testId, _goal_path: g.goal_path, _goal_component: g.goal_component, _expected: g.expected_paths }),
+  setTestGoal: (testId: string, g: Pick<NewTest, "goal_path" | "goal_component" | "expected_paths">, clearPick = false) =>
+    rpc<boolean>("hm_set_test_goal", { _test: testId, _goal_path: g.goal_path, _goal_component: g.goal_component, _expected: g.expected_paths, _clear_pick: clearPick }),
+  /** Managers only: a 15-minute token for a pick link (open the prototype with it, then click the target there). */
+  startPick: (testId: string) => rpc<string>("hm_start_pick", { _test: testId }),
   /** Component names recorded in this project, most clicked first (suggestions for a test's success component). */
   projectComponents: (key: string) => rpc<{ name: string; kind: string; clicks: number }[]>("hm_project_components", { _key: key }),
   deleteTest: async (testId: string) => {
@@ -114,4 +117,12 @@ export function formatDuration(ms: number | null | undefined) {
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
   return m < 60 ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+/** The prototype's address with the pick parameters the tracker reads (it removes them from the address again). */
+export function pickLink(prototypeUrl: string, testId: string, token: string) {
+  const u = new URL(prototypeUrl);
+  u.searchParams.set("hm_pick", token);
+  u.searchParams.set("hm_pt", testId);
+  return u.toString();
 }
